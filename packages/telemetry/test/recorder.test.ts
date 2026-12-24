@@ -140,3 +140,27 @@ describe("Recorder - acceptance criterion 4 (readable file after an interruption
     expect(frames).toEqual(Array.from({ length: 10 }, (_unused, i) => makeFrame(i)));
   });
 });
+
+describe("Recorder - a stopped recording replays without warnings", () => {
+  it("writes a complete gzip stream so replay reports no truncation", async () => {
+    const path = await tempFile();
+    const source = new FakeSource();
+    const recorder = new Recorder(source, { path, log: recordingLogger() });
+
+    await recorder.start();
+    const emitted = Array.from({ length: 20 }, (_unused, i) => makeFrame(i));
+    for (const frame of emitted) {
+      source.emitFrame(frame);
+    }
+    await recorder.stop();
+
+    const log = recordingLogger();
+    const replaySource = new ReplaySource({ path, speed: "max", log });
+    const frames: Frame[] = [];
+    replaySource.onFrame((frame) => frames.push(frame));
+    await replaySource.start();
+
+    expect(frames).toEqual(emitted);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+});
