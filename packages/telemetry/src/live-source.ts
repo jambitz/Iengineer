@@ -27,6 +27,7 @@ export interface LiveSourceOptions {
 export class LiveSource implements TelemetrySource {
   private readonly log: Logger;
   private worker: Worker | undefined;
+  private exited: Promise<void> | undefined;
 
   private readonly frameCbs: ((frame: Frame) => void)[] = [];
   private readonly sessionCbs: ((session: SessionInfo) => void)[] = [];
@@ -49,6 +50,9 @@ export class LiveSource implements TelemetrySource {
       }
 
       this.worker = worker;
+      this.exited = new Promise<void>((resolve) => {
+        worker.once("exit", () => resolve());
+      });
       let settled = false;
       const settleReject = (error: unknown): void => {
         if (settled) {
@@ -97,11 +101,18 @@ export class LiveSource implements TelemetrySource {
 
   async stop(): Promise<void> {
     const worker = this.worker;
+    const exited = this.exited;
     this.worker = undefined;
-    if (worker) {
-      worker.postMessage({ type: "stop" });
-      await worker.terminate();
+    this.exited = undefined;
+    if (!worker || !exited) {
+      return;
     }
+    // Cooperative shutdown: ask the read loop to stop and wait for the worker to
+    // exit on its own. `worker.terminate()` would interrupt the loop inside a
+    // synchronous native SDK call and crash the process (napi_throw), so it is
+    // never used on this path.
+    worker.postMessage({ type: "stop" });
+    await exited;
   }
 
   onFrame(cb: (frame: Frame) => void): void {

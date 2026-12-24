@@ -1,7 +1,5 @@
 import { parentPort } from "node:worker_threads";
-import { setTimeout as delay } from "node:timers/promises";
-import type { SessionInfo, SourceStatus } from "@iengineer/contracts";
-import { buildFrame, type IrsdkTelemetry } from "./build-frame";
+import { runReadLoop, type IrsdkLike, type ReadLoopMessage } from "./live-read-loop";
 
 /**
  * The only file that imports irsdk-node. Kept behind a worker thread so the main
@@ -20,22 +18,12 @@ if (!parentPort) {
 const port = parentPort;
 
 type WorkerMessage =
-  | { type: "status"; status: SourceStatus }
-  | { type: "session"; session: SessionInfo }
-  | { type: "frame"; frame: ReturnType<typeof buildFrame> }
+  | ReadLoopMessage
   | { type: "error"; reason: string }
   | { type: "stopped" };
 
 function post(message: WorkerMessage): void {
   port.postMessage(message);
-}
-
-interface IrsdkLike {
-  startSDK(): boolean;
-  stopSDK(): void;
-  waitForData(timeoutMs?: number): boolean;
-  getTelemetry(): IrsdkTelemetry;
-  getSessionData(): unknown;
 }
 
 function describe(error: unknown): string {
@@ -68,39 +56,14 @@ async function main(): Promise<void> {
     return;
   }
 
-  sdk.startSDK();
+  // The loop yields between iterations so it observes `running = false` and
+  // stops the SDK itself. The worker is never terminated, which would interrupt
+  // a native SDK call.
+  await runReadLoop(sdk, { post, isRunning: () => running });
 
-  let connected = false;
-  while (running) {
-    if (!sdk.waitForData(1000)) {
-      if (connected) {
-        connected = false;
-        post({
-          type: "status",
-          status: { state: "disconnected", reason: "sim not running or disconnected" },
-        });
-      }
-      // `waitForData` may return immediately with no data (e.g. the mock SDK on
-      // non-Windows). Yield so we neither spin a core nor block async SDK work.
-      await delay(100);
-      continue;
-    }
-
-    if (!connected) {
-      connected = true;
-      post({ type: "status", status: { state: "live" } });
-      post({ type: "session", session: { raw: JSON.stringify(sdk.getSessionData()) } });
-    }
-
-    const telemetry = sdk.getTelemetry();
-    const sessionTime = telemetry.SessionTime?.value?.[0];
-    const sessionTimeSeconds =
-      typeof sessionTime === "number" && Number.isFinite(sessionTime) ? sessionTime : 0;
-    post({ type: "frame", frame: buildFrame(telemetry, sessionTimeSeconds) });
-  }
-
-  sdk.stopSDK();
   post({ type: "stopped" });
+  // Close the port so the worker can exit on its own once the loop has stopped.
+  port.close();
 }
 
 void main();

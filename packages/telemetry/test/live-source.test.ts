@@ -13,7 +13,9 @@ function scriptedWorker(messages: unknown[]): Worker {
     const { parentPort } = require('worker_threads');
     const messages = ${JSON.stringify(messages)};
     for (const message of messages) parentPort.postMessage(message);
-    parentPort.on('message', () => {});
+    parentPort.on('message', (message) => {
+      if (message && message.type === 'stop') process.exit(0);
+    });
   `;
   return new Worker(script, { eval: true });
 }
@@ -63,6 +65,25 @@ describe("LiveSource", () => {
       reason: "irsdk-node unavailable: cannot find module",
     });
     await source.stop();
+  });
+
+  it("stops cooperatively by asking the worker and waiting for it to exit", async () => {
+    const worker = scriptedWorker([
+      { type: "status", status: { state: "connecting" } },
+      { type: "status", status: { state: "live" } },
+    ]);
+    const terminate = vi.spyOn(worker, "terminate");
+    let exited = false;
+    worker.once("exit", () => {
+      exited = true;
+    });
+    const source = new LiveSource({ log: silentLogger, workerFactory: () => worker });
+
+    await source.start();
+    await source.stop();
+
+    expect(terminate).not.toHaveBeenCalled();
+    expect(exited).toBe(true);
   });
 });
 
