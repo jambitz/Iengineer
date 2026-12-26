@@ -6,12 +6,18 @@ Read `docs/vision.md` for goals and the matching file in `specs/` before changin
 ## Architecture
 telemetry (worker thread) -> engine (pure) -> agent (LLM + tools) -> voice
 
-- `contracts`: shared Zod schemas and types. Depends on nothing internal.
-- `telemetry`: the only package that imports `irsdk-node`. Also records and replays.
-- `engine`: pure functions. No I/O, no clock reads, no randomness.
-- `agent`: LLM loop and tools. Calls the engine and never reads the SDK.
-- `voice`: push-to-talk, speech-to-text, text-to-speech, radio queue.
-- `apps/engineer`: wires the packages together.
+One package; modules live in `src/<module>`:
+
+- `src/contracts`: shared Zod schemas and types. Depends on nothing internal.
+- `src/telemetry`: the only module that imports `irsdk-node` (an optional dependency, dynamically imported). Also records and replays.
+- `src/engine`: pure functions. No I/O, no clock reads, no randomness.
+- `src/agent`: LLM loop and tools. Calls the engine and never reads the SDK.
+- `src/voice`: push-to-talk, speech-to-text, text-to-speech, radio queue.
+- `src/app`: wires the modules together.
+
+## Module boundaries (enforced by ESLint)
+- Only `src/telemetry` may import `irsdk-node`.
+- `src/engine` imports only `src/contracts`, and performs no I/O.
 
 ## Hard rules
 - The LLM never calculates. Every number it says comes from a tool result.

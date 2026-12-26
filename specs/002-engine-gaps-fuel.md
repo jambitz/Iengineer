@@ -1,0 +1,66 @@
+# Spec 002: Engine - gaps, pace, catch estimate and fuel
+
+## Goal
+Turn frames into trustworthy numbers that the spotter and the engineer can report.
+
+## Scope
+In: gap to the car ahead and behind, clean-lap pace, laps to catch or be caught, fuel per lap and laps of fuel left, pace-drop warning, fastest lap of each session, estimated laps remaining.
+Out: side-by-side spotting, flags announcements, tire wear modelling, pit strategy, LLM, voice.
+
+## Before implementing
+Compare the current `Frame` and session contracts with the inputs below. Propose any additions (with the SDK variable and the type file that declares it) and extend the recorder first. Say whether existing recordings still work.
+
+Inputs: session time, session type and flags, player car index, fuel liters, per-car lap, lap distance fraction, best lap time, driver name, session laps and time remaining, class, on pit road and track surface.
+
+## API (`src/engine`, pure)
+`createEngine(config)` returns `update(frame, session): EngineState`. State lives in the instance; the same input sequence gives the same output. No clock, I/O or SDK imports.
+
+Every value is `{ status: "ok", value, sampleCount }` or `{ status: "unknown", reason }`.
+
+## Definitions
+**Progress**: `lap + lapDistFraction`. Guard against the lap counter and the fraction updating on different frames at the line.
+
+**Order**: cars of the player's class sorted by progress. Do not rely on official position, which can lag during a lap. Ahead/behind means the adjacent car in this order.
+
+**Gap (seconds)**: keep a bounded history of (progress, sessionTime) per car, and interpolate.
+- Behind: now minus the time the player was at the rival's current progress.
+- Ahead: now minus the time the rival was at the player's current progress.
+- A difference of one lap or more is reported as `lapsApart` as well.
+
+**Clean lap**: complete, no pit road, no off-track, no caution, no reset or tow, and at most 107% of the median of that car's recent laps. Player incidents exclude the lap if the data is available.
+
+**Pace**: median of the last 5 clean laps; at least 2 required.
+
+**Closing rate (s/lap)**: chaser's opponent pace minus chaser's pace. Positive means closing.
+
+**Laps to catch**: `gapSeconds / closingRate`. If closing rate is below 0.1 s/lap, return `{ closing: false }`. If the result exceeds the laps remaining, flag `beforeFinish: false`; unknown laps remaining gives `beforeFinish: unknown`.
+
+**Pace drop**: median pace only; recent laps are not weighted. Separately, compare the median of the first 5 clean laps of the stint with the median of the last 5. Needs 10 clean laps. If the latest is slower by 0.5 s or more, emit `paceDrop` with both medians, once per stint until it grows by another 0.5 s. Reset on pit stop. The cause is not measured: report it as possible tire wear, never as fact (traffic, track temperature or driving can also explain it).
+
+**Fastest lap**: for practice, qualifying and race, the driver with the lowest valid best lap time, overall and in the player's class. Emit an event when the holder or time changes. Available in all three session types. Reset on session change.
+
+**Laps remaining**: in lap-limited races use the session value. In timed races estimate from time remaining and the leader's pace, counting the lap that finishes after time expires, and mark it `estimated: true`. Unknown without a leader pace.
+
+**Fuel per lap**: median of the last 5 clean laps with no refuel; at least 2 required.
+**Laps of fuel**: `fuelLiters / fuelLitersPerLap`, not rounded.
+
+## Edge cases
+First lap and race start; rival in pits or gone from the world; rival overtakes (change of target resets nothing in car histories); lapped cars; multiclass; player tow or reset; refuel; session change (clear all state); gap in frames or disconnect; practice and qualifying (order by progress is meaningless: return unknown for gaps and catch, but still report fastest lap).
+
+## Acceptance criteria
+- [ ] Synthetic test: constant speeds give gaps within 0.05 s of the exact value.
+- [ ] Synthetic test: 3.0 s gap and 0.5 s/lap closing gives 6 laps.
+- [ ] Synthetic test: 2.5 L/lap and 25 L gives 10.0 laps.
+- [ ] Every edge case above has a test.
+- [ ] Pace drop: a 0.6 s slowdown after 10 clean laps emits one warning; a 0.3 s one emits none.
+- [ ] Fastest lap is reported with the right driver in practice, qualifying and race, and resets between them.
+- [ ] Timed race: estimated laps remaining is within 1 lap of the actual result on a synthetic race.
+- [ ] Replaying the same recording twice gives identical output.
+- [ ] On a real race recording, gaps are within 0.3 s of the values noted from the in-sim relative display.
+- [ ] Engine processes a frame in under 2 ms (p95).
+- [ ] `pnpm engine <recording>` prints gaps, pace, catch estimate and fuel once per lap.
+
+## Decisions
+1. Pace uses the median; pace drop is a separate warning.
+2. No gaps in practice or qualifying; fastest lap is reported in every session.
+3. Timed races estimate laps remaining.

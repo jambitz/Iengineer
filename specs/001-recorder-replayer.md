@@ -7,7 +7,7 @@ Develop and test everything else without iRacing running.
 In: connect, read, record, replay. Out: engine calculations, LLM, voice.
 
 ## Setup task
-pnpm workspace, TypeScript strict, Vitest, ESLint, and the `typecheck`, `lint`, `test` scripts.
+Single TypeScript package, strict, Vitest, ESLint, and the `typecheck`, `lint`, `test` scripts.
 
 ## Contract (`contracts`)
 - `TelemetrySource`: `start()`, `stop()`, `onFrame(cb)`, `onSession(cb)`, `onStatus(cb)`.

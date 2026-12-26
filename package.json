@@ -5,14 +5,22 @@
   "packageManager": "pnpm@9.15.0",
   "engines": { "node": ">=20" },
   "scripts": {
-    "typecheck": "pnpm -r --if-present run typecheck",
+    "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "record": "tsx packages/telemetry/src/cli/record.ts",
-    "replay": "tsx packages/telemetry/src/cli/replay.ts"
+    "record": "tsx src/telemetry/cli/record.ts",
+    "replay": "tsx src/telemetry/cli/replay.ts",
+    "engine": "tsx src/app/engineer.ts"
+  },
+  "dependencies": {
+    "zod": "^3.24.1"
+  },
+  "optionalDependencies": {
+    "irsdk-node": "4.4.0"
   },
   "devDependencies": {
+    "@irsdk-node/types": "^4.0.5",
     "@types/node": "^22.10.2",
     "eslint": "^9.17.0",
     "tsx": "^4.19.2",
