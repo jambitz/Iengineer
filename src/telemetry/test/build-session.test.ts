@@ -7,8 +7,20 @@ describe("buildSession", () => {
       DriverInfo: {
         DriverCarIdx: 4,
         Drivers: [
-          { CarIdx: 2, UserName: "A. Rival", CarClassID: 2708, CarClassShortName: "GT3" },
-          { CarIdx: 4, UserName: "T. Driver", CarClassID: 2708, CarClassShortName: "GT3" },
+          {
+            CarIdx: 2,
+            UserName: "A. Rival",
+            CarNumber: "12",
+            CarClassID: 2708,
+            CarClassShortName: "GT3",
+          },
+          {
+            CarIdx: 4,
+            UserName: "T. Driver",
+            CarNumber: "4",
+            CarClassID: 2708,
+            CarClassShortName: "GT3",
+          },
         ],
       },
       SessionInfo: {
@@ -27,6 +39,7 @@ describe("buildSession", () => {
     expect(session.drivers?.[1]).toEqual({
       carIdx: 4,
       name: "T. Driver",
+      carNumber: "4",
       classId: 2708,
       className: "GT3",
     });

@@ -58,7 +58,7 @@ First lap and race start; rival in pits or gone from the world; rival overtakes 
 - [ ] Replaying the same recording twice gives identical output.
 - [ ] On a real race recording, gaps are within 0.3 s of the values noted from the in-sim relative display.
 - [ ] Engine processes a frame in under 2 ms (p95).
-- [ ] `pnpm engine <recording>` prints gaps, pace, catch estimate and fuel once per lap.
+- [ ] `pnpm engine <recording>` prints each completed lap's time and clean status, named adjacent-car gaps, catch estimates and rates in both directions, pace, fuel per lap and fuel laps left, race laps remaining, and fastest lap. Unknown estimates include their reason; available sample counts are shown.
 
 ## Decisions
 1. Pace uses the median; pace drop is a separate warning.

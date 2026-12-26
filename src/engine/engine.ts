@@ -19,6 +19,7 @@ export type Estimate<T> = Ok<T> | Unknown;
 export interface OrderEntry {
   carIdx: number;
   driverName: string | null;
+  carNumber: string | null;
   /** `lap + lapDistFraction`, unwrapped at the line. */
   progress: number;
   isPlayer: boolean;
@@ -45,7 +46,15 @@ export interface PaceDropValue {
 export interface FastestLapHolder {
   carIdx: number;
   driverName: string | null;
+  carNumber: string | null;
   lapTimeSeconds: number;
+}
+
+export interface CompletedLapValue {
+  lap: number;
+  lapTimeSeconds: number | null;
+  countedAsClean: boolean | null;
+  reasons: string[];
 }
 
 export interface FastestLapValue {
@@ -66,14 +75,21 @@ export interface EngineState {
   order: Estimate<OrderEntry[]>;
   gapAhead: Estimate<GapResult>;
   gapBehind: Estimate<GapResult>;
+  /** The player's closing rate relative to the car ahead. */
   closingRateSecondsPerLap: Estimate<number>;
+  /** Laps for the player to catch the car ahead. */
   lapsToCatch: Estimate<LapsToCatch>;
+  /** The car behind's closing rate relative to the player. */
+  closingRateBehindSecondsPerLap: Estimate<number>;
+  /** Laps for the car behind to catch the player. */
+  lapsToCatchBehind: Estimate<LapsToCatch>;
   paceSecondsPerLap: Estimate<number>;
   paceDrop: Estimate<PaceDropValue>;
   fastestLap: Estimate<FastestLapValue>;
   lapsRemaining: Estimate<LapsRemainingValue>;
   fuelPerLap: Estimate<number>;
   lapsOfFuel: Estimate<number>;
+  completedLap: CompletedLapValue | null;
 }
 
 export interface EngineConfig {
@@ -113,6 +129,7 @@ interface CarState {
   fuelStartLiters: number | null;
   incidentsAtLapStart: number | null;
   dirty: boolean;
+  lapDisqualifiers: Set<string>;
 }
 
 const DEFAULTS = {
@@ -230,6 +247,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
   let sessionNum: number | undefined;
   let currentSession: SessionInfo | undefined;
   let driverNames = new Map<number, string>();
+  let driverCarNumbers = new Map<number, string | null>();
   let driverClasses = new Map<number, number | null>();
   let fuelSamples: number[] = [];
   let stintCleanLaps: number[] = [];
@@ -253,12 +271,15 @@ export function createEngine(config: EngineConfig = {}): Engine {
 
   function absorbSession(session: SessionInfo): void {
     const names = new Map<number, string>();
+    const carNumbers = new Map<number, string | null>();
     const classes = new Map<number, number | null>();
     for (const driver of session.drivers ?? []) {
       names.set(driver.carIdx, driver.name);
+      carNumbers.set(driver.carIdx, driver.carNumber ?? null);
       classes.set(driver.carIdx, driver.classId);
     }
     driverNames = names;
+    driverCarNumbers = carNumbers;
     driverClasses = classes;
   }
 
@@ -274,6 +295,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
         fuelStartLiters: null,
         incidentsAtLapStart: null,
         dirty: false,
+        lapDisqualifiers: new Set(),
       };
       carStates.set(carIdx, state);
     }
@@ -311,14 +333,21 @@ export function createEngine(config: EngineConfig = {}): Engine {
   function completeLap(
     state: CarState,
     car: CarFrame,
-    sessionTime: number,
     isPlayer: boolean,
-  ): void {
+  ): CompletedLapValue {
     // Only the SDK's own lap time counts. Deriving one from the wall clock would
     // report a value for a field the recording never carried.
     const lapTime = car.lastLapTimeSeconds ?? undefined;
-    const clean =
-      !state.dirty && lapTime !== undefined && withinRecentPace(lapTime, state.cleanLaps);
+    const withinPace = lapTime !== undefined && withinRecentPace(lapTime, state.cleanLaps);
+    const reasons = [...state.lapDisqualifiers];
+    if (lapTime === undefined) {
+      reasons.push("lap time unavailable");
+    } else if (!withinPace) {
+      reasons.push(
+        `lap time exceeded ${Math.round(cleanLapMaxFraction * 100)}% of recent median`,
+      );
+    }
+    const clean = !state.dirty && lapTime !== undefined && withinPace;
 
     if (clean && lapTime !== undefined) {
       state.cleanLaps.push(lapTime);
@@ -337,6 +366,15 @@ export function createEngine(config: EngineConfig = {}): Engine {
         }
       }
     }
+
+    const completedLap: CompletedLapValue = {
+      lap: state.lastLap ?? 0,
+      lapTimeSeconds: lapTime ?? null,
+      countedAsClean: clean,
+      reasons: clean ? [] : reasons,
+    };
+    state.lapDisqualifiers.clear();
+    return completedLap;
   }
 
   function updateCar(
@@ -344,7 +382,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
     car: CarFrame,
     sessionTime: number,
     isPlayer: boolean,
-  ): void {
+  ): CompletedLapValue | undefined {
     const state = carState(carIdx);
     const lap = car.lap;
     const fraction = car.lapDistPct;
@@ -355,14 +393,18 @@ export function createEngine(config: EngineConfig = {}): Engine {
     }
 
     const advanced = state.lastLap !== undefined && lap !== null && lap > state.lastLap;
+    let completedLap: CompletedLapValue | undefined;
     if (advanced) {
-      completeLap(state, car, sessionTime, isPlayer);
+      const result = completeLap(state, car, isPlayer);
+      if (isPlayer) {
+        completedLap = result;
+      }
       state.dirty = false;
-      state.lapStartSessionTime = sessionTime;
+      state.initialized = true;
       state.fuelStartLiters = currentFuel;
       state.incidentsAtLapStart = currentIncidents;
-    } else if (state.lapStartSessionTime === undefined) {
-      state.lapStartSessionTime = sessionTime;
+    } else if (!state.initialized) {
+      state.initialized = true;
       state.fuelStartLiters = currentFuel;
       state.incidentsAtLapStart = currentIncidents;
     }
@@ -370,12 +412,15 @@ export function createEngine(config: EngineConfig = {}): Engine {
     // Accumulate the disqualifiers for the lap now in progress.
     if (car.onPitRoad === true) {
       state.dirty = true;
+      state.lapDisqualifiers.add("pit road");
     }
     if (car.trackSurface === null || car.trackSurface !== TRACK_LOCATION_ON_TRACK) {
       state.dirty = true;
+      state.lapDisqualifiers.add("not on track");
     }
     if (cautionActive) {
       state.dirty = true;
+      state.lapDisqualifiers.add("caution");
     }
     if (
       isPlayer &&
@@ -384,11 +429,13 @@ export function createEngine(config: EngineConfig = {}): Engine {
       currentIncidents > state.incidentsAtLapStart
     ) {
       state.dirty = true;
+      state.lapDisqualifiers.add("new player incident");
     }
 
     if (lap !== null) {
       state.lastLap = lap;
     }
+    return completedLap;
   }
 
   return {
@@ -416,8 +463,12 @@ export function createEngine(config: EngineConfig = {}): Engine {
 
       const playerCarIdx = frame.playerCarIdx ?? currentSession?.driverCarIdx ?? null;
 
+      let completedLap: CompletedLapValue | null = null;
       frame.cars.forEach((car, carIdx) => {
-        updateCar(carIdx, car, sessionTime, carIdx === playerCarIdx);
+        const result = updateCar(carIdx, car, sessionTime, carIdx === playerCarIdx);
+        if (result !== undefined) {
+          completedLap = result;
+        }
       });
 
       // Reset the pace-drop stint when the player enters pit road.
@@ -467,6 +518,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
           entries.push({
             carIdx,
             driverName: driverNames.get(carIdx) ?? null,
+            carNumber: driverCarNumbers.get(carIdx) ?? null,
             progress: state.progress,
             isPlayer: carIdx === playerCarIdx,
           });
@@ -517,6 +569,41 @@ export function createEngine(config: EngineConfig = {}): Engine {
         }
         return median(state.cleanLaps);
       };
+      const estimateCatch = (
+        gap: Estimate<GapResult>,
+        chaserPace: number | undefined,
+        targetPace: number | undefined,
+        chaserCarIdx: number | undefined,
+        targetCarIdx: number | undefined,
+      ): { closingRate: Estimate<number>; lapsToCatch: Estimate<LapsToCatch> } => {
+        let reason: string;
+        if (kind !== "race") {
+          reason = "gaps are race-only";
+        } else if (gap.status === "unknown") {
+          reason = gap.reason;
+        } else if (chaserPace === undefined) {
+          reason = `fewer than ${minPaceLaps} clean laps for car ${chaserCarIdx ?? "unknown"}`;
+        } else if (targetPace === undefined) {
+          reason = `fewer than ${minPaceLaps} clean laps for car ${targetCarIdx ?? "unknown"}`;
+        } else {
+          const rate = targetPace - chaserPace;
+          return {
+            closingRate: ok(rate, 2),
+            lapsToCatch:
+              rate < closingThreshold
+                ? ok({ closing: false }, 2)
+                : ok(
+                    {
+                      closing: true,
+                      laps: gap.value.gapSeconds / rate,
+                      beforeFinish: "unknown",
+                    },
+                    2,
+                  ),
+          };
+        }
+        return { closingRate: unknown(reason), lapsToCatch: unknown(reason) };
+      };
 
       const playerPace = paceOf(playerState);
       const pace =
@@ -525,19 +612,32 @@ export function createEngine(config: EngineConfig = {}): Engine {
           : unknown(`fewer than ${minPaceLaps} clean laps`);
 
       // --- Closing rate and laps to catch ---
-      let closingRate: Estimate<number> = unknown("gaps are race-only");
-      let lapsToCatch: Estimate<LapsToCatch> = unknown("gaps are race-only");
-      const aheadCarIdx = playerIndex >= 0 ? order?.[playerIndex - 1]?.carIdx : undefined;
+      const aheadCarIdx =
+        playerIndex >= 0 ? order?.[playerIndex - 1]?.carIdx : undefined;
       const opponentPace =
         aheadCarIdx !== undefined ? paceOf(carStates.get(aheadCarIdx)) : undefined;
-      if (gapAhead.status === "ok" && playerPace !== undefined && opponentPace !== undefined) {
-        const rate = opponentPace - playerPace;
-        closingRate = ok(rate, 2);
-        lapsToCatch =
-          rate < closingThreshold
-            ? ok({ closing: false }, 2)
-            : ok({ closing: true, laps: gapAhead.value.gapSeconds / rate, beforeFinish: "unknown" }, 2);
-      }
+      const aheadCatch = estimateCatch(
+        gapAhead,
+        playerPace,
+        opponentPace,
+        playerCarIdx ?? undefined,
+        aheadCarIdx,
+      );
+      const closingRate = aheadCatch.closingRate;
+      let lapsToCatch = aheadCatch.lapsToCatch;
+
+      const behindCarIdx =
+        playerIndex >= 0 ? order?.[playerIndex + 1]?.carIdx : undefined;
+      const behindPace =
+        behindCarIdx !== undefined ? paceOf(carStates.get(behindCarIdx)) : undefined;
+      const behindCatch = estimateCatch(
+        gapBehind,
+        behindPace,
+        playerPace,
+        behindCarIdx,
+        playerCarIdx ?? undefined,
+      );
+      let lapsToCatchBehind = behindCatch.lapsToCatch;
 
       // --- Laps remaining ---
       const sessionLapsLimit = sessionEntry?.sessionLaps ?? undefined;
@@ -575,6 +675,20 @@ export function createEngine(config: EngineConfig = {}): Engine {
             ? lapsToCatch.value.laps <= lapsRemaining.value.laps
             : "unknown";
         lapsToCatch = ok({ closing: true, laps: lapsToCatch.value.laps, beforeFinish }, 2);
+      }
+      if (lapsToCatchBehind.status === "ok" && lapsToCatchBehind.value.closing) {
+        const beforeFinish =
+          lapsRemaining.status === "ok"
+            ? lapsToCatchBehind.value.laps <= lapsRemaining.value.laps
+            : "unknown";
+        lapsToCatchBehind = ok(
+          {
+            closing: true,
+            laps: lapsToCatchBehind.value.laps,
+            beforeFinish,
+          },
+          2,
+        );
       }
 
       // --- Fuel ---
@@ -624,7 +738,12 @@ export function createEngine(config: EngineConfig = {}): Engine {
         if (best === null || best === undefined) {
           return;
         }
-        const holder = { carIdx, driverName: driverNames.get(carIdx) ?? null, lapTimeSeconds: best };
+        const holder: FastestLapHolder = {
+          carIdx,
+          driverName: driverNames.get(carIdx) ?? null,
+          carNumber: driverCarNumbers.get(carIdx) ?? null,
+          lapTimeSeconds: best,
+        };
         if (overall === undefined || best < overall.lapTimeSeconds) {
           overall = holder;
         }
@@ -660,12 +779,15 @@ export function createEngine(config: EngineConfig = {}): Engine {
         gapBehind,
         closingRateSecondsPerLap: closingRate,
         lapsToCatch,
+        closingRateBehindSecondsPerLap: behindCatch.closingRate,
+        lapsToCatchBehind,
         paceSecondsPerLap: pace,
         paceDrop,
         fastestLap,
         lapsRemaining,
         fuelPerLap,
         lapsOfFuel,
+        completedLap,
       };
     },
   };

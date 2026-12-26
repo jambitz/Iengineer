@@ -114,6 +114,7 @@ export function simulate(options: SimOptions): Frame[] {
 export interface SessionDriverSpec {
   carIdx: number;
   name: string;
+  carNumber?: string | null;
   classId?: number | null;
   className?: string | null;
 }
@@ -139,6 +140,7 @@ export function makeSession(options: {
   const drivers: SessionDriver[] = (options.drivers ?? []).map((driver) => ({
     carIdx: driver.carIdx,
     name: driver.name,
+    carNumber: driver.carNumber ?? null,
     classId: driver.classId ?? null,
     className: driver.className ?? null,
   }));

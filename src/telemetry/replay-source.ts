@@ -9,6 +9,7 @@ import {
   type SourceStatus,
   type TelemetrySource,
 } from "../contracts";
+import { buildSession } from "./build-session";
 import { consoleLogger, type Logger } from "./log";
 
 export type ReplaySpeed = number | "max";
@@ -73,7 +74,7 @@ export class ReplaySource implements TelemetrySource {
           });
         }
       } else if (record.type === "session") {
-        this.emitSession(record.session);
+        this.emitSession(this.restoreSessionMetadata(record.session));
       } else {
         const { frame } = record;
         if (this.speed !== "max" && previousSessionTime !== null) {
@@ -133,6 +134,52 @@ export class ReplaySource implements TelemetrySource {
       records.push(result.data);
     }
     return records;
+  }
+
+  private restoreSessionMetadata(session: SessionInfo): SessionInfo {
+    const needsHydration =
+      session.driverCarIdx === null ||
+      session.driverCarIdx === undefined ||
+      session.sessions === undefined ||
+      session.sessions.length === 0 ||
+      session.drivers === undefined ||
+      session.drivers.length === 0 ||
+      session.drivers.some((driver) => driver.carNumber === null || driver.carNumber === undefined);
+    if (!needsHydration) {
+      return session;
+    }
+
+    let rawData: unknown;
+    try {
+      rawData = JSON.parse(session.raw);
+    } catch (error: unknown) {
+      this.log.warn("could not restore session metadata from recording", {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      return session;
+    }
+    const restored = buildSession(rawData);
+    const restoredDrivers = new Map(
+      (restored.drivers ?? []).map((driver) => [driver.carIdx, driver] as const),
+    );
+    const drivers =
+      session.drivers !== undefined && session.drivers.length > 0
+        ? session.drivers.map((driver) => ({
+            ...driver,
+            carNumber:
+              driver.carNumber ?? restoredDrivers.get(driver.carIdx)?.carNumber ?? null,
+          }))
+        : restored.drivers;
+
+    return {
+      ...session,
+      driverCarIdx: session.driverCarIdx ?? restored.driverCarIdx,
+      sessions:
+        session.sessions !== undefined && session.sessions.length > 0
+          ? session.sessions
+          : restored.sessions,
+      drivers,
+    };
   }
 
   private emitFrame(frame: Frame): void {

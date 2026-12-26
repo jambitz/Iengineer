@@ -6,7 +6,10 @@ import type {
 } from "@irsdk-node/types";
 import type { SessionDriver, SessionEntry, SessionInfo } from "../contracts";
 
-type IrsdkDriver = Pick<Driver, "CarIdx" | "UserName" | "CarClassID" | "CarClassShortName">;
+type IrsdkDriver = Pick<
+  Driver,
+  "CarIdx" | "UserName" | "CarNumber" | "CarClassID" | "CarClassShortName"
+>;
 type IrsdkSession = Pick<
   IrsdkSessionInfo,
   "SessionNum" | "SessionType" | "SessionLaps" | "SessionTime"
@@ -68,6 +71,7 @@ export function buildSession(sessionData: unknown): SessionInfo {
     drivers.push({
       carIdx,
       name: driver.UserName,
+      carNumber: stringOrNull(driver.CarNumber),
       classId: intOrNull(driver.CarClassID),
       className: stringOrNull(driver.CarClassShortName),
     });

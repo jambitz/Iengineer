@@ -15,9 +15,9 @@ const RACE_SESSION = makeSession({
   driverCarIdx: 1,
   sessions: [{ sessionNum: 1, sessionType: "Race", sessionLaps: "unlimited" }],
   drivers: [
-    { carIdx: 0, name: "A. Ahead", classId: 2708 },
-    { carIdx: 1, name: "P. Player", classId: 2708 },
-    { carIdx: 2, name: "B. Behind", classId: 2708 },
+    { carIdx: 0, name: "A. Ahead", carNumber: "88", classId: 2708 },
+    { carIdx: 1, name: "P. Player", carNumber: "12", classId: 2708 },
+    { carIdx: 2, name: "B. Behind", carNumber: "7", classId: 2708 },
   ],
 });
 
@@ -250,6 +250,56 @@ describe("pace and catch", () => {
     expect(estimate.beforeFinish).toBe(true);
   });
 
+  it("reports the car number and name of adjacent cars and estimates catch from behind", () => {
+    const frames = simulate({
+      playerCarIdx: 1,
+      durationSeconds: 120,
+      stepSeconds: 0.25,
+      sessionTimeRemainSeconds: 3000,
+      cars: [
+        {
+          carIdx: 0,
+          classId: 2708,
+          startProgress: 0.08,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 100.5,
+        },
+        {
+          carIdx: 1,
+          classId: 2708,
+          startProgress: 0.02,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 100,
+        },
+        {
+          carIdx: 2,
+          classId: 2708,
+          startProgress: 0,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 99.5,
+        },
+      ],
+    });
+    const state = run(createEngine(), frames, RACE_SESSION);
+
+    const order = okValue(state.order);
+    expect(order.find((entry) => entry.carIdx === 0)).toMatchObject({
+      carNumber: "88",
+      driverName: "A. Ahead",
+    });
+    expect(order.find((entry) => entry.carIdx === 2)).toMatchObject({
+      carNumber: "7",
+      driverName: "B. Behind",
+    });
+    expect(okValue(state.closingRateBehindSecondsPerLap)).toBeCloseTo(0.5, 2);
+    const catchEstimate = okValue(state.lapsToCatchBehind);
+    expect(catchEstimate.closing).toBe(true);
+    if (catchEstimate.closing) {
+      expect(catchEstimate.laps).toBeCloseTo(2, 1);
+      expect(catchEstimate.beforeFinish).toBe(true);
+    }
+  });
+
   it("warns once when the pace drops 0.6 s over a stint of 10 clean laps", () => {
     const frames = catchFrames({
       durationSeconds: 560,
@@ -342,6 +392,42 @@ describe("fuel", () => {
 });
 
 describe("clean laps", () => {
+  it("exposes the completed lap time and the reason a lap was excluded", () => {
+    const frames = simulate({
+      playerCarIdx: 1,
+      durationSeconds: 120,
+      stepSeconds: 1,
+      cars: [
+        { carIdx: 0, classId: 2708, startProgress: 0.08, speed: 0.02, lastLapTimeSeconds: () => 100 },
+        {
+          carIdx: 1,
+          classId: 2708,
+          startProgress: 0.02,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 100,
+          trackSurface: (time) => (time > 55 && time < 65 ? NOT_IN_WORLD : ON_TRACK),
+        },
+      ],
+    });
+    const states = runAll(createEngine(), frames, TWO_CAR_SESSION);
+    const completedLaps = states.flatMap((state) =>
+      state.completedLap === null ? [] : [state.completedLap],
+    );
+
+    expect(completedLaps[0]).toMatchObject({
+      lap: 1,
+      lapTimeSeconds: 100,
+      countedAsClean: true,
+      reasons: [],
+    });
+    expect(completedLaps[1]).toMatchObject({
+      lap: 2,
+      lapTimeSeconds: 100,
+      countedAsClean: false,
+      reasons: ["not on track"],
+    });
+  });
+
   it("excludes a lap after the player is towed back to the pits", () => {
     const frames = simulate({
       playerCarIdx: 1,

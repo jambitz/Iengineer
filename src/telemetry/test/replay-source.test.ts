@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Frame, SourceStatus } from "../../contracts";
+import type { Frame, SessionInfo, SourceStatus } from "../../contracts";
 import type { Logger } from "../log";
 import { ReplaySource } from "../replay-source";
 import { makeFrame } from "./helpers";
@@ -114,6 +114,74 @@ describe("ReplaySource timing", () => {
 });
 
 describe("ReplaySource robustness - acceptance criterion 4", () => {
+  it("restores optional Spec 002 session metadata from legacy raw session data", async () => {
+    const path = await tempFile();
+    const rawSessionData = {
+      DriverInfo: {
+        DriverCarIdx: 4,
+        Drivers: [
+          {
+            CarIdx: 4,
+            UserName: "T. Driver",
+            CarNumber: "4",
+            CarClassID: 2708,
+            CarClassShortName: "GT3",
+          },
+        ],
+      },
+      SessionInfo: {
+        Sessions: [
+          { SessionNum: 1, SessionType: "Race", SessionLaps: "50", SessionTime: "unlimited" },
+        ],
+      },
+    };
+    const raw = JSON.stringify(rawSessionData);
+    const structuredSession = {
+      raw,
+      driverCarIdx: 4,
+      sessions: [
+        { sessionNum: 1, sessionType: "Race", sessionLaps: "50", sessionTime: "unlimited" },
+      ],
+      drivers: [{ carIdx: 4, name: "T. Driver", classId: 2708, className: "GT3" }],
+    };
+    await writeGzRecords(path, [
+      header(2),
+      { type: "session", session: { raw } },
+      { type: "session", session: structuredSession },
+    ]);
+
+    const source = new ReplaySource({ path, speed: "max", log: spyLogger() });
+    const replayedSessions: SessionInfo[] = [];
+    source.onSession((session) => {
+      replayedSessions.push(session);
+    });
+    await source.start();
+
+    expect(replayedSessions).toHaveLength(2);
+    expect(replayedSessions[0]?.driverCarIdx).toBe(4);
+    expect(replayedSessions[0]?.sessions).toEqual([
+      { sessionNum: 1, sessionType: "Race", sessionLaps: "50", sessionTime: "unlimited" },
+    ]);
+    expect(replayedSessions[0]?.drivers).toEqual([
+      {
+        carIdx: 4,
+        name: "T. Driver",
+        carNumber: "4",
+        classId: 2708,
+        className: "GT3",
+      },
+    ]);
+    expect(replayedSessions[1]?.drivers).toEqual([
+      {
+        carIdx: 4,
+        name: "T. Driver",
+        carNumber: "4",
+        classId: 2708,
+        className: "GT3",
+      },
+    ]);
+  });
+
   it("skips an unparseable trailing line with a warning", async () => {
     const path = await tempFile();
     await writeGz(

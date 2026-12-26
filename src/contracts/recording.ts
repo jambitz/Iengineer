@@ -4,10 +4,10 @@ import { sessionInfoSchema } from "./telemetry-source";
 
 /**
  * Bump when the on-disk shape changes; replays warn on a mismatch. Version 2
- * added the Spec 002 frame/session fields, all optional, so v1 recordings still
- * parse (the engine reports the missing values as unknown).
+ * added the Spec 002 frame/session fields, and version 3 adds optional driver
+ * car numbers, so older recordings still parse.
  */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 export const headerRecordSchema = z.object({
   type: z.literal("header"),

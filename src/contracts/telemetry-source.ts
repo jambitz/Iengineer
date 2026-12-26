@@ -5,6 +5,8 @@ import type { Frame } from "./frame";
 export const sessionDriverSchema = z.object({
   carIdx: z.number().int(),
   name: z.string(),
+  /** `CarNumber`, or null when the YAML omits it. */
+  carNumber: z.string().nullable().optional(),
   /** `CarClassID`, or null when the YAML omits it. */
   classId: z.number().int().nullable(),
   /** `CarClassShortName`, or null when the YAML omits it. */

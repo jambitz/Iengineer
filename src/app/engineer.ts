@@ -1,24 +1,8 @@
 import { parseArgs } from "node:util";
 import type { SessionInfo } from "../contracts";
-import { createEngine, type EngineState, type Estimate } from "../engine";
+import { createEngine } from "../engine";
 import { ReplaySource } from "../telemetry";
-
-function show<T>(estimate: Estimate<T>, format: (value: T) => string): string {
-  return estimate.status === "ok" ? format(estimate.value) : "-";
-}
-
-function formatLap(lap: number, state: EngineState): string {
-  const gapAhead = show(state.gapAhead, (value) => `${value.gapSeconds.toFixed(1)}s`);
-  const gapBehind = show(state.gapBehind, (value) => `${value.gapSeconds.toFixed(1)}s`);
-  const pace = show(state.paceSecondsPerLap, (value) => `${value.toFixed(2)}s`);
-  const catchEstimate = show(state.lapsToCatch, (value) =>
-    value.closing ? `${value.laps.toFixed(1)} laps` : "not closing",
-  );
-  const fuelPerLap = show(state.fuelPerLap, (value) => `${value.toFixed(2)} L/lap`);
-  const lapsOfFuel = show(state.lapsOfFuel, (value) => value.toFixed(1));
-
-  return `lap ${lap}  gap ahead ${gapAhead}  gap behind ${gapBehind}  pace ${pace}  catch ${catchEstimate}  fuel ${fuelPerLap}  ${lapsOfFuel} laps left`;
-}
+import { formatLap } from "./engineer-output";
 
 async function main(): Promise<void> {
   const { positionals } = parseArgs({ allowPositionals: true });
@@ -41,10 +25,26 @@ async function main(): Promise<void> {
 
   source.onFrame((frame) => {
     const state = session === undefined ? engine.update(frame) : engine.update(frame, session);
-    const lap = frame.player.lap;
-    if (lap !== null && (reportedLap === null || lap > reportedLap)) {
-      reportedLap = lap;
-      console.log(formatLap(lap, state));
+    if (state.completedLap !== null) {
+      reportedLap = frame.player.lap;
+      console.log(formatLap(state));
+    } else if (
+      (frame.playerCarIdx === null || frame.playerCarIdx === undefined) &&
+      (session?.driverCarIdx === null || session?.driverCarIdx === undefined) &&
+      frame.player.lap !== null
+    ) {
+      if (reportedLap === null) {
+        reportedLap = frame.player.lap;
+      } else if (frame.player.lap > reportedLap) {
+        const completedLap = {
+          lap: reportedLap,
+          lapTimeSeconds: null,
+          countedAsClean: null,
+          reasons: ["player car index unavailable", "lap time unavailable"],
+        };
+        reportedLap = frame.player.lap;
+        console.log(formatLap({ ...state, completedLap }));
+      }
     }
   });
 
