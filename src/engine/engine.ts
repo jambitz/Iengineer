@@ -1,5 +1,7 @@
 import {
   SESSION_FLAGS_CAUTION,
+  SESSION_FLAGS_CHECKERED,
+  SESSION_FLAGS_WHITE,
   TRACK_LOCATION_NOT_IN_WORLD,
   TRACK_LOCATION_ON_TRACK,
   type CarFrame,
@@ -33,8 +35,27 @@ export interface GapResult {
 }
 
 export type LapsToCatch =
-  | { closing: false }
-  | { closing: true; laps: number; beforeFinish: boolean | "unknown" };
+  | { closing: false; confidence: PaceConfidence }
+  | {
+      closing: true;
+      laps: number;
+      beforeFinish: boolean | "unknown";
+      confidence: PaceConfidence;
+    };
+
+export type PaceConfidence = "low" | "normal";
+
+export interface LapsRemainingInputs {
+  sessionNum: number | null;
+  sessionType: string | null;
+  sessionLaps: string | null;
+  sessionTime: string | null;
+  sessionTimeSeconds: number;
+  sessionLapsRemainEx: number | null;
+  sessionTimeRemainSeconds: number | null;
+  sessionFlags: number | null;
+  leaderPaceSecondsPerLap: number | null;
+}
 
 export interface PaceDropValue {
   firstHalfMedianSeconds: number;
@@ -84,9 +105,11 @@ export interface EngineState {
   /** Laps for the car behind to catch the player. */
   lapsToCatchBehind: Estimate<LapsToCatch>;
   paceSecondsPerLap: Estimate<number>;
+  paceConfidence: PaceConfidence | null;
   paceDrop: Estimate<PaceDropValue>;
   fastestLap: Estimate<FastestLapValue>;
   lapsRemaining: Estimate<LapsRemainingValue>;
+  lapsRemainingInputs: LapsRemainingInputs;
   fuelPerLap: Estimate<number>;
   lapsOfFuel: Estimate<number>;
   completedLap: CompletedLapValue | null;
@@ -95,8 +118,10 @@ export interface EngineState {
 export interface EngineConfig {
   /** Clean laps kept for pace and fuel-per-lap. Default 5. */
   paceWindow?: number;
-  /** Minimum clean laps before a pace or fuel estimate. Default 2. */
+  /** Minimum clean laps before a pace estimate. Default 3. */
   minPaceLaps?: number;
+  /** Minimum clean fuel samples before a fuel estimate. Default 2. */
+  minFuelLaps?: number;
   /** Closing rates below this (s/lap) report `{ closing: false }`. Default 0.1. */
   closingRateThresholdSecondsPerLap?: number;
   /** Clean laps needed in a stint before the pace-drop comparison. Default 10. */
@@ -134,7 +159,8 @@ interface CarState {
 
 const DEFAULTS = {
   paceWindow: 5,
-  minPaceLaps: 2,
+  minPaceLaps: 3,
+  minFuelLaps: 2,
   closingRateThresholdSecondsPerLap: 0.1,
   paceDropLaps: 10,
   paceDropSeconds: 0.5,
@@ -235,6 +261,7 @@ function sameHolder(a: FastestLapHolder | undefined, b: FastestLapHolder | null)
 export function createEngine(config: EngineConfig = {}): Engine {
   const paceWindow = config.paceWindow ?? DEFAULTS.paceWindow;
   const minPaceLaps = config.minPaceLaps ?? DEFAULTS.minPaceLaps;
+  const minFuelLaps = config.minFuelLaps ?? DEFAULTS.minFuelLaps;
   const closingThreshold =
     config.closingRateThresholdSecondsPerLap ?? DEFAULTS.closingRateThresholdSecondsPerLap;
   const paceDropLaps = config.paceDropLaps ?? DEFAULTS.paceDropLaps;
@@ -340,6 +367,10 @@ export function createEngine(config: EngineConfig = {}): Engine {
     const lapTime = car.lastLapTimeSeconds ?? undefined;
     const withinPace = lapTime !== undefined && withinRecentPace(lapTime, state.cleanLaps);
     const reasons = [...state.lapDisqualifiers];
+    const openingLap = state.lastLap === 0;
+    if (openingLap) {
+      reasons.unshift("opening lap");
+    }
     if (lapTime === undefined) {
       reasons.push("lap time unavailable");
     } else if (!withinPace) {
@@ -347,7 +378,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
         `lap time exceeded ${Math.round(cleanLapMaxFraction * 100)}% of recent median`,
       );
     }
-    const clean = !state.dirty && lapTime !== undefined && withinPace;
+    const clean = !openingLap && !state.dirty && lapTime !== undefined && withinPace;
 
     if (clean && lapTime !== undefined) {
       state.cleanLaps.push(lapTime);
@@ -587,16 +618,23 @@ export function createEngine(config: EngineConfig = {}): Engine {
           reason = `fewer than ${minPaceLaps} clean laps for car ${targetCarIdx ?? "unknown"}`;
         } else {
           const rate = targetPace - chaserPace;
+          const chaserLapCount =
+            chaserCarIdx === undefined ? 0 : (carStates.get(chaserCarIdx)?.cleanLaps.length ?? 0);
+          const targetLapCount =
+            targetCarIdx === undefined ? 0 : (carStates.get(targetCarIdx)?.cleanLaps.length ?? 0);
+          const confidence: PaceConfidence =
+            Math.min(chaserLapCount, targetLapCount) >= 5 ? "normal" : "low";
           return {
             closingRate: ok(rate, 2),
             lapsToCatch:
               rate < closingThreshold
-                ? ok({ closing: false }, 2)
+                ? ok({ closing: false, confidence }, 2)
                 : ok(
                     {
                       closing: true,
                       laps: gap.value.gapSeconds / rate,
                       beforeFinish: "unknown",
+                      confidence,
                     },
                     2,
                   ),
@@ -610,6 +648,12 @@ export function createEngine(config: EngineConfig = {}): Engine {
         playerPace !== undefined
           ? ok(playerPace, playerState?.cleanLaps.length ?? 0)
           : unknown(`fewer than ${minPaceLaps} clean laps`);
+      const paceConfidence: PaceConfidence | null =
+        playerPace === undefined
+          ? null
+          : (playerState?.cleanLaps.length ?? 0) >= 5
+            ? "normal"
+            : "low";
 
       // --- Closing rate and laps to catch ---
       const aheadCarIdx =
@@ -649,9 +693,19 @@ export function createEngine(config: EngineConfig = {}): Engine {
       const leaderPace =
         order?.[0] !== undefined ? paceOf(carStates.get(order[0].carIdx)) : undefined;
       const timedEstimate = (): Estimate<LapsRemainingValue> =>
-        timeRemain !== null && timeRemain !== undefined && leaderPace !== undefined
-          ? ok({ laps: Math.floor(timeRemain / leaderPace) + 1, estimated: true }, 1)
-          : unknown("timed session without a leader pace");
+        kind === "race" &&
+        frame.sessionFlags !== null &&
+        frame.sessionFlags !== undefined &&
+        (frame.sessionFlags & SESSION_FLAGS_CHECKERED) !== 0
+          ? ok({ laps: 0, estimated: true }, 1)
+          : kind === "race" &&
+              frame.sessionFlags !== null &&
+              frame.sessionFlags !== undefined &&
+              (frame.sessionFlags & SESSION_FLAGS_WHITE) !== 0
+            ? ok({ laps: 1, estimated: true }, 1)
+            : timeRemain !== null && timeRemain !== undefined && leaderPace !== undefined
+              ? ok({ laps: Math.floor(timeRemain / leaderPace) + 1, estimated: true }, 1)
+              : unknown("timed session without a leader pace");
 
       let lapsRemaining: Estimate<LapsRemainingValue>;
       if (lapLimited) {
@@ -674,7 +728,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
           lapsRemaining.status === "ok"
             ? lapsToCatch.value.laps <= lapsRemaining.value.laps
             : "unknown";
-        lapsToCatch = ok({ closing: true, laps: lapsToCatch.value.laps, beforeFinish }, 2);
+        lapsToCatch = ok({ ...lapsToCatch.value, beforeFinish }, 2);
       }
       if (lapsToCatchBehind.status === "ok" && lapsToCatchBehind.value.closing) {
         const beforeFinish =
@@ -683,8 +737,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
             : "unknown";
         lapsToCatchBehind = ok(
           {
-            closing: true,
-            laps: lapsToCatchBehind.value.laps,
+            ...lapsToCatchBehind.value,
             beforeFinish,
           },
           2,
@@ -693,11 +746,11 @@ export function createEngine(config: EngineConfig = {}): Engine {
 
       // --- Fuel ---
       const fuelPerLapValue =
-        fuelSamples.length >= minPaceLaps ? median(fuelSamples) : undefined;
+        fuelSamples.length >= minFuelLaps ? median(fuelSamples) : undefined;
       const fuelPerLap =
         fuelPerLapValue !== undefined
           ? ok(fuelPerLapValue, fuelSamples.length)
-          : unknown(`fewer than ${minPaceLaps} clean laps without a refuel`);
+          : unknown(`fewer than ${minFuelLaps} clean laps without a refuel`);
       const lapsOfFuel =
         fuelPerLapValue !== undefined && fuelPerLapValue > 0 && currentFuel !== null
           ? ok(currentFuel / fuelPerLapValue, fuelSamples.length)
@@ -782,9 +835,21 @@ export function createEngine(config: EngineConfig = {}): Engine {
         closingRateBehindSecondsPerLap: behindCatch.closingRate,
         lapsToCatchBehind,
         paceSecondsPerLap: pace,
+        paceConfidence,
         paceDrop,
         fastestLap,
         lapsRemaining,
+        lapsRemainingInputs: {
+          sessionNum: sessionNum ?? null,
+          sessionType: sessionEntry?.sessionType ?? null,
+          sessionLaps: sessionEntry?.sessionLaps ?? null,
+          sessionTime: sessionEntry?.sessionTime ?? null,
+          sessionTimeSeconds: sessionTime,
+          sessionLapsRemainEx: reportedLaps ?? null,
+          sessionTimeRemainSeconds: timeRemain ?? null,
+          sessionFlags: frame.sessionFlags ?? null,
+          leaderPaceSecondsPerLap: leaderPace ?? null,
+        },
         fuelPerLap,
         lapsOfFuel,
         completedLap,

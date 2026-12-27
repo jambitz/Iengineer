@@ -59,12 +59,12 @@ export function simulate(options: SimOptions): Frame[] {
     const sessionTimeSeconds = Number((step * options.stepSeconds).toFixed(6));
     const carFrames: CarFrame[] = [];
     let playerCompletedLaps = 0;
-    let playerLap = 1;
+    let playerLap = 0;
     let playerPct = 0;
 
     for (const car of cars) {
       const progress = car.startProgress + car.speed * sessionTimeSeconds;
-      const lap = Math.floor(progress) + 1;
+      const lap = Math.floor(progress);
       const completedLaps = Math.floor(progress) - Math.floor(car.startProgress);
       if (car.carIdx === options.playerCarIdx) {
         playerCompletedLaps = completedLaps;

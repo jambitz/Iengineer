@@ -10,6 +10,12 @@
 /** `GlobalFlags.Caution`: the global caution flag is active. */
 export const SESSION_FLAGS_CAUTION = 16384;
 
+/** `GlobalFlags.Checkered`: the race has reached the checkered flag. */
+export const SESSION_FLAGS_CHECKERED = 1;
+
+/** `GlobalFlags.White`: the race is on its final lap. */
+export const SESSION_FLAGS_WHITE = 2;
+
 /** `TrackLocation.NotInWorld`: the car is not on the track (for example, being reset). */
 export const TRACK_LOCATION_NOT_IN_WORLD = -1;
 

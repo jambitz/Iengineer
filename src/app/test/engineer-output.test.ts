@@ -59,7 +59,9 @@ describe("formatLap", () => {
     expect(output).toContain("samples");
     expect(output).toContain("fuel laps left");
     expect(output).toContain("race laps remaining");
+    expect(output).toContain("laps remaining inputs");
     expect(output).toContain("fastest lap");
+    expect(output.split("fastest lap:")[1]).not.toContain("samples");
     expect(output).not.toContain(" - ");
   });
 

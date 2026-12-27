@@ -8,10 +8,17 @@ import type {
   LapsToCatch,
   OrderEntry,
 } from "../engine";
+import { SESSION_FLAGS_CHECKERED, SESSION_FLAGS_WHITE } from "../contracts";
 
-function show<T>(estimate: Estimate<T>, format: (value: T) => string): string {
+function show<T>(
+  estimate: Estimate<T>,
+  format: (value: T) => string,
+  includeSampleCount = true,
+): string {
   return estimate.status === "ok"
-    ? `${format(estimate.value)} [${estimate.sampleCount} samples]`
+    ? includeSampleCount
+      ? `${format(estimate.value)} [${estimate.sampleCount} samples]`
+      : format(estimate.value)
     : `unknown (${estimate.reason})`;
 }
 
@@ -54,8 +61,8 @@ function formatCatch(
 ): string {
   return `catch ${direction} (${carLabel(target)}): ${show(laps, (value) =>
     value.closing
-      ? `${value.laps.toFixed(1)} laps to catch (before finish: ${value.beforeFinish})`
-      : "not closing",
+      ? `${value.laps.toFixed(1)} laps to catch (${value.confidence} confidence; before finish: ${value.beforeFinish})`
+      : `not closing (${value.confidence} confidence)`,
   )}; closing rate: ${show(rate, (value) => `${value.toFixed(3)} s/lap`)}`;
 }
 
@@ -82,6 +89,26 @@ function formatCompletedLap(lap: CompletedLapValue): string {
   return `completed lap ${lap.lap}: ${lapTime}; clean: ${clean}`;
 }
 
+function formatLapsRemainingInputs(state: EngineState): string {
+  const inputs = state.lapsRemainingInputs;
+  const flagNames: string[] = [];
+  if (inputs.sessionFlags !== null) {
+    if ((inputs.sessionFlags & SESSION_FLAGS_WHITE) !== 0) {
+      flagNames.push("white");
+    }
+    if ((inputs.sessionFlags & SESSION_FLAGS_CHECKERED) !== 0) {
+      flagNames.push("checkered");
+    }
+  }
+  const flags =
+    inputs.sessionFlags === null
+      ? "unknown"
+      : `${inputs.sessionFlags} (${flagNames.length > 0 ? flagNames.join("+") : "neither white nor checkered"})`;
+  const value = (number: number | null): string =>
+    number === null ? "unknown" : Number.isInteger(number) ? String(number) : number.toFixed(2);
+  return `laps remaining inputs: session=${inputs.sessionType ?? "unknown"} #${inputs.sessionNum ?? "unknown"}; lap limit=${inputs.sessionLaps ?? "unknown"}; time limit=${inputs.sessionTime ?? "unknown"}; elapsed=${inputs.sessionTimeSeconds.toFixed(2)} s; SessionLapsRemainEx=${value(inputs.sessionLapsRemainEx)}; SessionTimeRemain=${value(inputs.sessionTimeRemainSeconds)} s; SessionFlags=${flags}; leader pace=${value(inputs.leaderPaceSecondsPerLap)} s/lap`;
+}
+
 export function formatLap(state: EngineState): string {
   const completedLap =
     state.completedLap === null ? "no completed lap event" : formatCompletedLap(state.completedLap);
@@ -101,12 +128,15 @@ export function formatLap(state: EngineState): string {
       state.lapsToCatchBehind,
       state.closingRateBehindSecondsPerLap,
     ),
-    `pace: ${show(state.paceSecondsPerLap, (value) => `${value.toFixed(2)} s/lap`)}`,
+    `pace: ${show(state.paceSecondsPerLap, (value) => `${value.toFixed(2)} s/lap`)}${
+      state.paceConfidence === null ? "" : ` (${state.paceConfidence} confidence)`
+    }`,
     `fuel/lap: ${show(state.fuelPerLap, (value) => `${value.toFixed(2)} L`)}`,
     `fuel laps left: ${show(state.lapsOfFuel, (value) => value.toFixed(1))}`,
     `race laps remaining: ${show(state.lapsRemaining, (value: LapsRemainingValue) =>
       `${value.laps} laps${value.estimated ? " (estimated)" : ""}`,
     )}`,
-    `fastest lap: ${show(state.fastestLap, formatFastest)}`,
+    formatLapsRemainingInputs(state),
+    `fastest lap: ${show(state.fastestLap, formatFastest, false)}`,
   ].join(" | ");
 }

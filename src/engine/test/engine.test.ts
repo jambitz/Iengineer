@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SESSION_FLAGS_CHECKERED, SESSION_FLAGS_WHITE } from "../../contracts";
 import { createEngine, type Engine, type Estimate } from "../index";
 import {
   makeSession,
@@ -238,7 +239,11 @@ describe("gaps", () => {
 
 describe("pace and catch", () => {
   it("gives 6 laps to catch for a 3.0 s gap closing at 0.5 s/lap", () => {
-    const state = run(createEngine(), catchFrames(), LAP_LIMITED_SESSION);
+    const state = run(
+      createEngine(),
+      catchFrames({ durationSeconds: 200 }),
+      LAP_LIMITED_SESSION,
+    );
 
     expect(okValue(state.closingRateSecondsPerLap)).toBeCloseTo(0.5, 2);
     const estimate = okValue(state.lapsToCatch);
@@ -248,12 +253,20 @@ describe("pace and catch", () => {
     }
     expect(estimate.laps).toBeCloseTo(6, 1);
     expect(estimate.beforeFinish).toBe(true);
+    expect(estimate.confidence).toBe("low");
+  });
+
+  it("keeps pace and catch unknown until both cars have three clean laps", () => {
+    const state = run(createEngine(), catchFrames({ durationSeconds: 150 }), LAP_LIMITED_SESSION);
+
+    expect(state.paceSecondsPerLap.status).toBe("unknown");
+    expect(state.lapsToCatch.status).toBe("unknown");
   });
 
   it("reports the car number and name of adjacent cars and estimates catch from behind", () => {
     const frames = simulate({
       playerCarIdx: 1,
-      durationSeconds: 120,
+      durationSeconds: 200,
       stepSeconds: 0.25,
       sessionTimeRemainSeconds: 3000,
       cars: [
@@ -294,6 +307,7 @@ describe("pace and catch", () => {
     expect(okValue(state.closingRateBehindSecondsPerLap)).toBeCloseTo(0.5, 2);
     const catchEstimate = okValue(state.lapsToCatchBehind);
     expect(catchEstimate.closing).toBe(true);
+    expect(catchEstimate.confidence).toBe("low");
     if (catchEstimate.closing) {
       expect(catchEstimate.laps).toBeCloseTo(2, 1);
       expect(catchEstimate.beforeFinish).toBe(true);
@@ -359,9 +373,9 @@ describe("fuel", () => {
   it("gives 10.0 laps of fuel for 2.5 L/lap and 25 L", () => {
     const frames = simulate({
       playerCarIdx: 1,
-      durationSeconds: 120,
+      durationSeconds: 200,
       stepSeconds: 0.5,
-      playerFuelLiters: (completedLaps) => 30 - 2.5 * completedLaps,
+      playerFuelLiters: (completedLaps) => 35 - 2.5 * completedLaps,
       cars: [
         { carIdx: 0, classId: 2708, startProgress: 0.08, speed: 0.02, lastLapTimeSeconds: () => 100 },
         { carIdx: 1, classId: 2708, startProgress: 0.02, speed: 0.02, lastLapTimeSeconds: () => 100 },
@@ -386,7 +400,7 @@ describe("fuel", () => {
     });
     const state = run(createEngine(), frames, TWO_CAR_SESSION);
 
-    // Only the first lap is a usable (non-refuelled) sample.
+    // The opening lap is excluded and the next lap is refuelled.
     expect(state.fuelPerLap.status).toBe("unknown");
   });
 });
@@ -415,13 +429,13 @@ describe("clean laps", () => {
     );
 
     expect(completedLaps[0]).toMatchObject({
-      lap: 1,
+      lap: 0,
       lapTimeSeconds: 100,
-      countedAsClean: true,
-      reasons: [],
+      countedAsClean: false,
+      reasons: ["opening lap"],
     });
     expect(completedLaps[1]).toMatchObject({
-      lap: 2,
+      lap: 1,
       lapTimeSeconds: 100,
       countedAsClean: false,
       reasons: ["not on track"],
@@ -431,7 +445,7 @@ describe("clean laps", () => {
   it("excludes a lap after the player is towed back to the pits", () => {
     const frames = simulate({
       playerCarIdx: 1,
-      durationSeconds: 160,
+      durationSeconds: 300,
       stepSeconds: 1,
       cars: [
         { carIdx: 0, classId: 2708, startProgress: 0.08, speed: 0.02, lastLapTimeSeconds: () => 100 },
@@ -447,13 +461,60 @@ describe("clean laps", () => {
     });
     const state = run(createEngine(), frames, TWO_CAR_SESSION);
 
-    // Three laps completed, but the towed one is not clean.
+    // The opening and towed laps are excluded; four clean laps remain.
     const pace = state.paceSecondsPerLap;
     if (pace.status !== "ok") {
       throw new Error(`expected ok, got unknown: ${pace.reason}`);
     }
     expect(pace.value).toBeCloseTo(100, 2);
-    expect(pace.sampleCount).toBe(2);
+    expect(pace.sampleCount).toBe(4);
+  });
+
+  it("uses a first lap as the 107% baseline only once, without retroactive reclassification", () => {
+    const frames = simulate({
+      playerCarIdx: 1,
+      durationSeconds: 250,
+      stepSeconds: 1,
+      cars: [
+        { carIdx: 0, classId: 2708, startProgress: 0.08, speed: 0.02, lastLapTimeSeconds: () => 100 },
+        {
+          carIdx: 1,
+          classId: 2708,
+          startProgress: 0.02,
+          speed: 0.02,
+          lastLapTimeSeconds: (lap) => [0, 95, 108.04, 100.06, 97, 99][lap] ?? 99,
+        },
+      ],
+    });
+    const states = runAll(createEngine(), frames, TWO_CAR_SESSION);
+    const completedLaps = states.flatMap((state) =>
+      state.completedLap === null ? [] : [state.completedLap],
+    );
+    const state = states.at(-1);
+
+    expect(completedLaps[0]?.countedAsClean).toBe(false);
+    expect(completedLaps[0]?.reasons).toContain("opening lap");
+    expect(completedLaps[1]).toMatchObject({
+      lap: 1,
+      lapTimeSeconds: 108.04,
+      countedAsClean: true,
+    });
+    expect(state?.paceSecondsPerLap.status).toBe("ok");
+    if (state?.paceSecondsPerLap.status === "ok") {
+      expect(state.paceSecondsPerLap.sampleCount).toBe(4);
+    }
+    expect(state?.paceConfidence).toBe("low");
+  });
+
+  it("marks pace and catch confidence normal at five clean laps", () => {
+    const state = run(
+      createEngine(),
+      catchFrames({ durationSeconds: 300 }),
+      LAP_LIMITED_SESSION,
+    );
+
+    expect(state.paceConfidence).toBe("normal");
+    expect(okValue(state.lapsToCatch).confidence).toBe("normal");
   });
 
   it("reports unknown pace when the lap-time field is missing, never a wall-clock default", () => {
@@ -533,10 +594,43 @@ describe("fastest lap", () => {
 });
 
 describe("laps remaining", () => {
+  it("uses white and checkered flags instead of an overtime timer reset", () => {
+    const frames = simulate({
+      playerCarIdx: 1,
+      durationSeconds: 300,
+      stepSeconds: 0.5,
+      sessionTimeRemainSeconds: 745,
+      sessionLapsRemainEx: 32767,
+      sessionFlags: SESSION_FLAGS_CHECKERED,
+      cars: [
+        { carIdx: 0, classId: 2708, startProgress: 0.08, speed: 0.02, lastLapTimeSeconds: () => 100 },
+        { carIdx: 1, classId: 2708, startProgress: 0.02, speed: 0.02, lastLapTimeSeconds: () => 100 },
+      ],
+    });
+    const state = run(createEngine(), frames, TIMED_RACE_SESSION);
+
+    expect(okValue(state.lapsRemaining)).toEqual({ laps: 0, estimated: true });
+    expect(state.lapsRemainingInputs).toMatchObject({
+      sessionType: "Race",
+      sessionLaps: "unlimited",
+      sessionLapsRemainEx: 32767,
+      sessionTimeRemainSeconds: 745,
+      sessionFlags: SESSION_FLAGS_CHECKERED,
+      leaderPaceSecondsPerLap: 100,
+    });
+
+    const whiteFlagState = run(
+      createEngine(),
+      frames.map((frame) => ({ ...frame, sessionFlags: SESSION_FLAGS_WHITE })),
+      TIMED_RACE_SESSION,
+    );
+    expect(okValue(whiteFlagState.lapsRemaining)).toEqual({ laps: 1, estimated: true });
+  });
+
   it("estimates a timed race within one lap of the real result", () => {
     const frames = simulate({
       playerCarIdx: 1,
-      durationSeconds: 120,
+      durationSeconds: 300,
       stepSeconds: 0.5,
       sessionTimeRemainSeconds: 250,
       cars: [
@@ -574,7 +668,7 @@ describe("state lifecycle", () => {
       ],
     });
     const engine = createEngine();
-    const race = run(engine, catchFrames(), session);
+    const race = run(engine, catchFrames({ durationSeconds: 300 }), session);
     expect(race.paceSecondsPerLap.status).toBe("ok");
 
     const nextSession = simulate({
