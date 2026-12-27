@@ -1,0 +1,397 @@
+[
+  {
+    "id": "race-gap-ahead-60",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 60.01,
+    "question": "What's the gap ahead?",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [
+      { "path": "ahead.value.gapSeconds", "value": 0.1608860655061406, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-gap-behind-60",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 60.01,
+    "question": "How close is the car behind?",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [
+      { "path": "behind.value.gapSeconds", "value": 0.13902971912921203, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-gap-ahead-120",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 120.01,
+    "question": "What's my gap to the car in front?",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [
+      { "path": "ahead.value.gapSeconds", "value": 0.35286744505492607, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-gap-behind-120",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 120.01,
+    "question": "How far back is the next car?",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [
+      { "path": "behind.value.gapSeconds", "value": 0.6559653297076409, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-gap-ahead-180",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 180.01,
+    "question": "Report the gap ahead.",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [
+      { "path": "ahead.value.gapSeconds", "value": 0.909149251276034, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-gap-ahead-240",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 240.01,
+    "question": "What's the time gap to the next car?",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [
+      { "path": "ahead.value.gapSeconds", "value": 0.8235509759500133, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-pace-unknown",
+    "kind": "unknown",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 120.01,
+    "question": "What's my average clean-lap pace?",
+    "expectedTool": "get_pace",
+    "expectedNumbers": [],
+    "expectedUnknown": ["paceSecondsPerLap.status"]
+  },
+  {
+    "id": "race-catch-behind-unknown",
+    "kind": "unknown",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 120.01,
+    "question": "Is the car behind catching me?",
+    "expectedTool": "get_catch_estimate",
+    "expectedNumbers": [],
+    "expectedUnknown": ["behind.closingRateSecondsPerLap.status", "behind.lapsToCatch.status"]
+  },
+  {
+    "id": "race-fuel-unknown",
+    "kind": "unknown",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 120.01,
+    "question": "How many laps of fuel do I have?",
+    "expectedTool": "get_fuel",
+    "expectedNumbers": [],
+    "expectedUnknown": ["fuelPerLap.status", "lapsOfFuel.status"]
+  },
+  {
+    "id": "race-laps-remaining-180",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 180.01,
+    "question": "How many laps remain?",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "lapsRemaining.value.laps", "value": 3, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-laps-remaining-240",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 240.01,
+    "question": "How many laps until the finish?",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "lapsRemaining.value.laps", "value": 2, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-laps-remaining-300",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 300.01,
+    "question": "How many laps left in the race?",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "lapsRemaining.value.laps", "value": 1, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-laps-remaining-420",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 420.01,
+    "question": "Confirm laps remaining.",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "lapsRemaining.value.laps", "value": 0, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-position-60",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 60.01,
+    "question": "What position am I in?",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "position.value.position", "value": 9, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-position-180",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 180.01,
+    "question": "What's my class position?",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "position.value.position", "value": 3, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-position-420",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 420.01,
+    "question": "Where am I running?",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "position.value.position", "value": 1, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-fastest-lap-240",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 240.01,
+    "question": "What's the fastest lap so far?",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "fastestLap.value.overall.lapTimeSeconds", "value": 97.49449920654297, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-fastest-lap-480",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 480.01,
+    "question": "Tell me the best lap time.",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "fastestLap.value.overall.lapTimeSeconds", "value": 98.00370025634766, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-fuel-480",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 480.01,
+    "question": "What's my fuel burn per lap?",
+    "expectedTool": "get_fuel",
+    "expectedNumbers": [
+      { "path": "fuelPerLap.value", "value": 0.8476014137268066, "tolerance": 0.0001 },
+      { "path": "lapsOfFuel.value", "value": 0, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-gap-ahead-none",
+    "kind": "unknown",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 420.01,
+    "question": "What's my gap to the car ahead?",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [],
+    "expectedUnknown": ["ahead.status"]
+  },
+  {
+    "id": "race-gap-behind-none",
+    "kind": "unknown",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 480.01,
+    "question": "How close is the car behind?",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [],
+    "expectedUnknown": ["behind.status"]
+  },
+  {
+    "id": "race-fuel-misheard",
+    "kind": "misheard",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 480.01,
+    "question": "What's my gas mileage per lap?",
+    "expectedTool": "get_fuel",
+    "expectedNumbers": [
+      { "path": "fuelPerLap.value", "value": 0.8476014137268066, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "race-out-of-scope",
+    "kind": "out_of_scope",
+    "fixture": "fixtures/ff1600-race.jsonl.gz",
+    "sessionNum": 1,
+    "atSeconds": 300.01,
+    "question": "Who won Le Mans in 1990?",
+    "expectedTool": null,
+    "expectedNumbers": [],
+    "expectedUnknown": []
+  },
+  {
+    "id": "full-gap-behind-120",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race-full.jsonl.gz",
+    "sessionNum": 0,
+    "atSeconds": 120.01,
+    "question": "Report my gap to the car behind.",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [
+      { "path": "behind.value.gapSeconds", "value": 0.7238625547305872, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "full-no-car-ahead",
+    "kind": "unknown",
+    "fixture": "fixtures/ff1600-race-full.jsonl.gz",
+    "sessionNum": 0,
+    "atSeconds": 120.01,
+    "question": "What's my gap to the car in front?",
+    "expectedTool": "get_gaps",
+    "expectedNumbers": [],
+    "expectedUnknown": ["ahead.status"]
+  },
+  {
+    "id": "full-laps-position",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race-full.jsonl.gz",
+    "sessionNum": 0,
+    "atSeconds": 120.01,
+    "question": "Give me my position and laps remaining.",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "lapsRemaining.value.laps", "value": 10, "tolerance": 0 },
+      { "path": "position.value.position", "value": 1, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "full-pace-600",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race-full.jsonl.gz",
+    "sessionNum": 0,
+    "atSeconds": 600.01,
+    "question": "What's my recent pace and its confidence?",
+    "expectedTool": "get_pace",
+    "expectedNumbers": [
+      { "path": "paceSecondsPerLap.value", "value": 93.53160095214844, "tolerance": 0.0001 },
+      { "path": "paceSecondsPerLap.sampleCount", "value": 5, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "full-catch-behind-480",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race-full.jsonl.gz",
+    "sessionNum": 0,
+    "atSeconds": 480.01,
+    "question": "How quickly is the car behind closing, and how long to catch?",
+    "expectedTool": "get_catch_estimate",
+    "expectedNumbers": [
+      { "path": "behind.closingRateSecondsPerLap.value", "value": 0.48819732666015625, "tolerance": 0.0001 },
+      { "path": "behind.lapsToCatch.value.laps", "value": 0.7927645775789693, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "full-fuel-360",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race-full.jsonl.gz",
+    "sessionNum": 0,
+    "atSeconds": 360.01,
+    "question": "What's my fuel usage and remaining range?",
+    "expectedTool": "get_fuel",
+    "expectedNumbers": [
+      { "path": "fuelPerLap.value", "value": 0.8116679191589355, "tolerance": 0.0001 },
+      { "path": "lapsOfFuel.value", "value": 14.922377101042127, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "full-catch-ahead-420",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race-full.jsonl.gz",
+    "sessionNum": 0,
+    "atSeconds": 420.01,
+    "question": "Am I closing on the car ahead?",
+    "expectedTool": "get_catch_estimate",
+    "expectedNumbers": [
+      { "path": "ahead.closingRateSecondsPerLap.value", "value": -1.1444015502929688, "tolerance": 0.0001 }
+    ],
+    "expectedUnknown": []
+  },
+  {
+    "id": "full-laps-remaining-final",
+    "kind": "standard",
+    "fixture": "fixtures/ff1600-race-full.jsonl.gz",
+    "sessionNum": 0,
+    "atSeconds": 720.01,
+    "question": "How many laps remain?",
+    "expectedTool": "get_race_status",
+    "expectedNumbers": [
+      { "path": "lapsRemaining.value.laps", "value": 3, "tolerance": 0 },
+      { "path": "position.value.position", "value": 11, "tolerance": 0 }
+    ],
+    "expectedUnknown": []
+  }
+]

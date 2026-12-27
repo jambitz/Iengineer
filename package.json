@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@9.15.0",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint .",
@@ -13,10 +15,12 @@
     "replay": "tsx src/telemetry/cli/replay.ts",
     "spotter": "tsx src/app/spotter.ts",
     "engine": "tsx src/app/engineer.ts",
+    "ask": "tsx src/app/ask.ts",
     "voices": "tsx src/voice/cli/voices.ts",
     "radio-test": "tsx src/voice/cli/radio-test.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "audify": "1.10.1",
     "zod": "^3.24.1"
   },
