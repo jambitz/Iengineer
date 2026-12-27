@@ -38,7 +38,7 @@ export interface AudifyOutputDependencies {
 }
 
 const DEFAULT_CHUNK_DURATION_MS = 10;
-const waitForFrame = async (durationMs: number, signal: AbortSignal): Promise<void> => {
+const waitForPlayback = async (durationMs: number, signal: AbortSignal): Promise<void> => {
   try {
     await delay(durationMs, undefined, { signal });
   } catch (error) {
@@ -58,7 +58,7 @@ export class AudifyAudioOutput implements AudioOutput {
   private readonly sampleRateHz: number;
   private readonly channelCount: 1 | 2;
   private readonly chunkSamples: number;
-  private readonly frameDurationMs: number;
+  private readonly bytesPerWrite: number;
   private readonly wait: (durationMs: number, signal: AbortSignal) => Promise<void>;
   private streamError: Error | undefined;
   private playing = false;
@@ -81,7 +81,7 @@ export class AudifyAudioOutput implements AudioOutput {
     }
 
     this.audio = dependencies.audio ?? createRtAudio();
-    this.wait = dependencies.wait ?? waitForFrame;
+    this.wait = dependencies.wait ?? waitForPlayback;
     this.sampleRateHz = options.sampleRateHz;
     this.channelCount = channelCount;
     const requestedChunkSamples = Math.max(
@@ -117,7 +117,12 @@ export class AudifyAudioOutput implements AudioOutput {
       throw error;
     }
     this.chunkSamples = actualChunkSamples;
-    this.frameDurationMs = (this.chunkSamples / this.sampleRateHz) * 1000;
+    this.bytesPerWrite = this.chunkSamples * this.channelCount * 2;
+    console.error(
+      `[audio] stream sampleRateHz=${this.sampleRateHz} channels=${this.channelCount} ` +
+        `frameSizeRequested=${requestedChunkSamples} frameSize=${this.chunkSamples} ` +
+        `bytesPerWrite=${this.bytesPerWrite} underruns=unavailable`,
+    );
   }
 
   async play(
@@ -155,6 +160,13 @@ export class AudifyAudioOutput implements AudioOutput {
     try {
       let firstWrite = true;
       const sampleFrameCount = clip.samples.length / this.channelCount;
+      const totalClipBytes = clip.samples.length * 2;
+      const writeCount = Math.ceil(sampleFrameCount / this.chunkSamples);
+      console.error(
+        `[audio] clip sampleRateHz=${this.sampleRateHz} channels=${this.channelCount} ` +
+          `frameSize=${this.chunkSamples} bytesPerWrite=${this.bytesPerWrite} ` +
+          `totalClipBytes=${totalClipBytes} writes=${writeCount} underruns=unavailable`,
+      );
       for (let startFrame = 0; startFrame < sampleFrameCount; startFrame += this.chunkSamples) {
         signal.throwIfAborted();
         this.throwStreamError();
@@ -169,7 +181,12 @@ export class AudifyAudioOutput implements AudioOutput {
           clip.samples.length,
         );
         this.audio.write(this.encodePcm16(clip.samples.subarray(start, end)));
-        await this.wait(this.frameDurationMs, signal);
+      }
+      signal.throwIfAborted();
+      this.throwStreamError();
+      this.throwIfStreamStopped();
+      if (sampleFrameCount > 0) {
+        await this.wait((sampleFrameCount / this.sampleRateHz) * 1000, signal);
       }
       signal.throwIfAborted();
       this.throwStreamError();
@@ -202,7 +219,7 @@ export class AudifyAudioOutput implements AudioOutput {
   }
 
   private encodePcm16(samples: Float32Array): Buffer {
-    const pcm = Buffer.alloc(this.chunkSamples * this.channelCount * 2);
+    const pcm = Buffer.alloc(this.bytesPerWrite);
     samples.forEach((sample, index) => {
       if (!Number.isFinite(sample)) {
         throw new RangeError("audio samples must be finite");

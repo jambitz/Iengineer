@@ -8,6 +8,8 @@ import { RadioQueue } from "../radio-queue";
 function createFakeAudio(frameSizeOverride?: number) {
   const state = {
     writes: [] as Buffer[],
+    pendingWrites: [] as Buffer[],
+    playedWrites: [] as Buffer[],
     openArgs: undefined as Parameters<RtAudioPort["openStream"]> | undefined,
     openCount: 0,
     startCount: 0,
@@ -15,6 +17,10 @@ function createFakeAudio(frameSizeOverride?: number) {
     closeCount: 0,
     clearCount: 0,
     firstWriteStarted: undefined as (() => void) | undefined,
+    drain: () => {
+      state.playedWrites.push(...state.pendingWrites);
+      state.pendingWrites = [];
+    },
   };
   const audio: RtAudioPort = {
     openStream: (...args) => {
@@ -31,12 +37,15 @@ function createFakeAudio(frameSizeOverride?: number) {
     isStreamOpen: () => true,
     isStreamRunning: () => true,
     write: (pcm) => {
-      state.writes.push(Buffer.from(pcm));
+      const copy = Buffer.from(pcm);
+      state.writes.push(copy);
+      state.pendingWrites.push(copy);
       state.firstWriteStarted?.();
       state.firstWriteStarted = undefined;
     },
     clearOutputQueue: () => {
       state.clearCount += 1;
+      state.pendingWrites = [];
     },
     closeStream: () => {
       state.closeCount += 1;
@@ -48,6 +57,58 @@ function createFakeAudio(frameSizeOverride?: number) {
 }
 
 describe("AudifyAudioOutput", () => {
+  it("queues a complete clip without timer-paced writes and preserves padded samples", async () => {
+    const { audio, state } = createFakeAudio(4);
+    const samples = Float32Array.from([
+      -1,
+      -0.75,
+      -0.5,
+      -0.25,
+      0,
+      0.25,
+      0.5,
+      0.75,
+      1,
+      -0.125,
+    ]);
+    const wait = vi.fn(async () => {
+      expect(state.writes).toHaveLength(3);
+    });
+    const output = new AudifyAudioOutput(
+      { sampleRateHz: 1000, chunkDurationMs: 4 },
+      { audio, wait },
+    );
+
+    await output.play(
+      { sampleRateHz: 1000, samples },
+      new AbortController().signal,
+    );
+
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(wait).toHaveBeenCalledWith(10, expect.any(AbortSignal));
+    expect(state.openArgs?.[4]).toBe(4);
+    expect(state.writes.map((write) => write.length)).toEqual([8, 8, 8]);
+    const reassembled = Buffer.concat(state.writes);
+    expect(
+      Array.from({ length: 12 }, (_, index) => reassembled.readInt16LE(index * 2)),
+    ).toEqual([
+      -32768,
+      -24576,
+      -16384,
+      -8192,
+      0,
+      8192,
+      16384,
+      24575,
+      32767,
+      -4096,
+      0,
+      0,
+    ]);
+
+    await output.close();
+  });
+
   it("writes framed raw int16 samples and reuses one open stream", async () => {
     const { audio, state } = createFakeAudio();
     const wav = encodeWavMono16({
@@ -135,6 +196,7 @@ describe("AudifyAudioOutput", () => {
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
         });
       }
+      state.drain();
     });
     const output = new AudifyAudioOutput(
       { sampleRateHz: 1000, chunkDurationMs: 10 },
@@ -185,7 +247,7 @@ describe("AudifyAudioOutput", () => {
 
     expect(state.clearCount).toBe(1);
     expect(await queue.playNext(null, 2)).toBe(true);
-    const writtenSamples = Buffer.concat(state.writes);
+    const writtenSamples = Buffer.concat(state.playedWrites);
     const int16Samples = Array.from(
       { length: writtenSamples.length / 2 },
       (_, index) => writtenSamples.readInt16LE(index * 2),

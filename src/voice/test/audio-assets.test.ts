@@ -65,6 +65,16 @@ describe("voice audio assets", () => {
     expect([...stereo.samples]).toEqual([0.25, 0.25, -0.5, -0.5]);
   });
 
+  it("resamples mono before duplicating samples into stereo", () => {
+    const stereo = convertAudioClip(
+      { sampleRateHz: 1000, samples: Float32Array.from([0, 1]) },
+      { sampleRateHz: 2000, channelCount: 2 },
+    );
+
+    expect(stereo.sampleRateHz).toBe(2000);
+    expect([...stereo.samples]).toEqual([0, 0, 0.5, 0.5, 1, 1, 1, 1]);
+  });
+
   it("joins stereo clips with silence in both channels", () => {
     const joined = joinAudioClips(
       [
