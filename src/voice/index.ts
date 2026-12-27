@@ -8,5 +8,6 @@ export * from "./priority-queue";
 export * from "./radio-test-options";
 export * from "./radio-filter";
 export * from "./radio-queue";
+export * from "./spotter-rules";
 export * from "./voice-assets";
 export * from "./voice-generator";

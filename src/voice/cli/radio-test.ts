@@ -73,7 +73,8 @@ function printTimingEvent(event: VoiceTimingEvent): void {
 }
 
 async function main(): Promise<void> {
-  const { only, delayMs, listDevices } = parseRadioTestOptions(process.argv.slice(2));
+  const { only, delayMs, listDevices, filterPreset, beepPreset } =
+    parseRadioTestOptions(process.argv.slice(2));
   const audio = createRtAudio();
   const devices = audio.getDevices();
   const outputDevices = devices.filter((device) => device.outputChannels > 0);
@@ -96,9 +97,22 @@ async function main(): Promise<void> {
     throw new Error(`Audio output device ${selectedDeviceId} is not available`);
   }
   const outputFormat = getAudioOutputFormat(selectedDevice);
+  const configuredIntensity = process.env.IENGINEER_RADIO_INTENSITY;
+  const intensity = configuredIntensity === undefined ? 1 : Number(configuredIntensity);
+  if (!Number.isFinite(intensity) || intensity < 0 || intensity > 1) {
+    throw new RangeError("IENGINEER_RADIO_INTENSITY must be between 0 and 1");
+  }
   const clips = await loadVoiceAssets(
     resolve(process.cwd(), "assets", "voice"),
-    outputFormat,
+    {
+      outputFormat,
+      filterPreset,
+      ...(beepPreset === undefined ? {} : { beepPreset }),
+      intensity,
+    },
+  );
+  console.log(
+    `Radio filter: ${filterPreset}; opening beep: ${beepPreset ?? "click"}`,
   );
 
   const output = new AudifyAudioOutput(

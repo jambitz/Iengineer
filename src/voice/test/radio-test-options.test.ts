@@ -7,16 +7,34 @@ describe("parseRadioTestOptions", () => {
       only: "car-left",
       delayMs: 2000,
       listDevices: false,
+      filterPreset: "medium",
+      beepPreset: undefined,
     });
     expect(parseRadioTestOptions(["--delay", "2000"])).toEqual({
       only: undefined,
       delayMs: 2000,
       listDevices: false,
+      filterPreset: "medium",
+      beepPreset: undefined,
+    });
+  });
+
+  it("selects filter and beep presets", () => {
+    expect(
+      parseRadioTestOptions(["--filter", "heavy", "--beep", "double"]),
+    ).toEqual({
+      only: undefined,
+      delayMs: 2000,
+      listDevices: false,
+      filterPreset: "heavy",
+      beepPreset: "double",
     });
   });
 
   it("rejects unsupported calls and invalid or inapplicable delays", () => {
     expect(() => parseRadioTestOptions(["--only", "unknown"])).toThrow(/--only/);
+    expect(() => parseRadioTestOptions(["--filter", "extreme"])).toThrow(/--filter/);
+    expect(() => parseRadioTestOptions(["--beep", "alarm"])).toThrow(/--beep/);
     expect(() => parseRadioTestOptions(["--delay=-1"])).toThrow(/non-negative integer/);
     expect(() => parseRadioTestOptions(["--delay", "1.5"])).toThrow(/non-negative integer/);
     expect(() =>

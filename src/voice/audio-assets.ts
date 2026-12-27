@@ -11,6 +11,7 @@ export interface AudioOutputFormat {
 
 export const RADIO_OPEN_CLIP_ID = "radio-open";
 export const RADIO_CLOSE_CLIP_ID = "radio-close";
+export const RADIO_STATIC_CLIP_ID = "radio-static";
 
 const WAV_HEADER_BYTES = 44;
 const PCM_BIT_DEPTH = 16;
@@ -50,6 +51,53 @@ export function joinAudioClips(
     offset += clip.samples.length + silenceSamples;
   }
   return withChannelCount(first.sampleRateHz, channelCount, samples);
+}
+
+export function mixAudioBed(
+  clip: AudioClip,
+  bed: AudioClip,
+  startFrame: number,
+  endFrame: number,
+  gain = 0.025,
+): AudioClip {
+  const channelCount = getChannelCount(clip);
+  if (
+    bed.sampleRateHz !== clip.sampleRateHz ||
+    getChannelCount(bed) !== channelCount
+  ) {
+    throw new RangeError("audio bed format must match the transmission");
+  }
+  const frameCount = clip.samples.length / channelCount;
+  const bedFrameCount = bed.samples.length / channelCount;
+  if (
+    !Number.isInteger(startFrame) ||
+    !Number.isInteger(endFrame) ||
+    startFrame < 0 ||
+    endFrame < startFrame ||
+    endFrame > frameCount ||
+    bedFrameCount === 0
+  ) {
+    throw new RangeError("audio bed frame range is invalid");
+  }
+  if (!Number.isFinite(gain) || gain < 0) {
+    throw new RangeError("audio bed gain must be non-negative");
+  }
+
+  const samples = clip.samples.slice();
+  for (let frame = startFrame; frame < endFrame; frame += 1) {
+    const bedFrame = (frame - startFrame) % bedFrameCount;
+    for (let channel = 0; channel < channelCount; channel += 1) {
+      const sampleIndex = frame * channelCount + channel;
+      const bedSampleIndex = bedFrame * channelCount + channel;
+      const sample = samples[sampleIndex];
+      const bedSample = bed.samples[bedSampleIndex];
+      if (sample === undefined || bedSample === undefined) {
+        throw new Error("audio bed sample index is out of range");
+      }
+      samples[sampleIndex] = Math.max(-1, Math.min(1, sample + bedSample * gain));
+    }
+  }
+  return withChannelCount(clip.sampleRateHz, channelCount, samples);
 }
 
 export function convertAudioClip(

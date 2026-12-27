@@ -2,6 +2,8 @@ import {
   joinAudioClips,
   RADIO_CLOSE_CLIP_ID,
   RADIO_OPEN_CLIP_ID,
+  RADIO_STATIC_CLIP_ID,
+  mixAudioBed,
   type AudioClip,
 } from "./audio-assets";
 import type { AudioOutput } from "./audio-output";
@@ -70,7 +72,11 @@ export class RadioQueue<State = unknown> {
     }
     this.reportTiming(call.id, "dequeued");
 
-    const clipIds = [RADIO_OPEN_CLIP_ID, ...call.phraseIds, RADIO_CLOSE_CLIP_ID];
+    const clipIds = [
+      ...(call.priority === 1 ? [] : [RADIO_OPEN_CLIP_ID]),
+      ...call.phraseIds,
+      RADIO_CLOSE_CLIP_ID,
+    ];
     const callClips = clipIds.map((id) => {
       const clip = this.clips.get(id);
       if (clip === undefined) {
@@ -78,7 +84,24 @@ export class RadioQueue<State = unknown> {
       }
       return clip;
     });
-    const transmission = joinAudioClips(callClips);
+    let transmission = joinAudioClips(callClips);
+    const staticBed = this.clips.get(RADIO_STATIC_CLIP_ID);
+    if (staticBed !== undefined) {
+      const channelCount = transmission.channelCount ?? 1;
+      const openingFrames =
+        call.priority === 1
+          ? 0
+          : (callClips[0]?.samples.length ?? 0) / channelCount;
+      const closingFrames =
+        (callClips.at(-1)?.samples.length ?? 0) / channelCount;
+      const transmissionFrames = transmission.samples.length / channelCount;
+      transmission = mixAudioBed(
+        transmission,
+        staticBed,
+        openingFrames,
+        transmissionFrames - closingFrames,
+      );
+    }
     const controller = new AbortController();
     this.activeCall = { call, controller };
     try {

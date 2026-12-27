@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "record": "tsx src/telemetry/cli/record.ts",
     "replay": "tsx src/telemetry/cli/replay.ts",
+    "spotter": "tsx src/app/spotter.ts",
     "engine": "tsx src/app/engineer.ts",
     "voices": "tsx src/voice/cli/voices.ts",
     "radio-test": "tsx src/voice/cli/radio-test.ts"

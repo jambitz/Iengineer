@@ -3,16 +3,31 @@ import { join } from "node:path";
 import {
   convertAudioClip,
   decodeWavMono16,
+  RADIO_STATIC_CLIP_ID,
   RADIO_CLOSE_CLIP_ID,
   RADIO_OPEN_CLIP_ID,
   type AudioOutputFormat,
   type AudioClip,
 } from "./audio-assets";
+import {
+  applyRadioFilter,
+  createRadioBeep,
+  createRadioStaticBed,
+  type RadioBeepPreset,
+  type RadioFilterPreset,
+} from "./radio-filter";
 import { VOICE_PHRASES } from "./phrases";
+
+export interface LoadVoiceAssetsOptions {
+  outputFormat?: AudioOutputFormat;
+  filterPreset?: RadioFilterPreset;
+  beepPreset?: RadioBeepPreset;
+  intensity?: number;
+}
 
 export async function loadVoiceAssets(
   directory: string,
-  outputFormat?: AudioOutputFormat,
+  options: LoadVoiceAssetsOptions = {},
 ): Promise<ReadonlyMap<string, AudioClip>> {
   const clipIds = [
     RADIO_OPEN_CLIP_ID,
@@ -29,13 +44,31 @@ export async function loadVoiceAssets(
   if (sampleRateHz === undefined) {
     throw new Error("voice clip manifest is empty");
   }
-  if (entries.some(([, clip]) => clip.sampleRateHz !== sampleRateHz)) {
+  const filterPreset = options.filterPreset ?? "medium";
+  const intensity = options.intensity ?? 1;
+  const generatedEntries: readonly (readonly [string, AudioClip])[] = [
+    ...(options.beepPreset === undefined
+      ? []
+      : [[RADIO_OPEN_CLIP_ID, createRadioBeep(sampleRateHz, options.beepPreset)] as const]),
+    ...(filterPreset === "heavy"
+      ? [[RADIO_STATIC_CLIP_ID, createRadioStaticBed(sampleRateHz)] as const]
+      : []),
+  ];
+  const allEntries = [...entries, ...generatedEntries];
+  if (allEntries.some(([, clip]) => clip.sampleRateHz !== sampleRateHz)) {
     throw new Error("voice clips must use the same sample rate");
   }
-  if (outputFormat !== undefined) {
-    return new Map(
-      entries.map(([id, clip]) => [id, convertAudioClip(clip, outputFormat)] as const),
-    );
-  }
-  return new Map(entries);
+  return new Map(
+    allEntries.map(([id, clip]) => {
+      const filteredClip: AudioClip = {
+        ...clip,
+        samples: applyRadioFilter(clip.samples, sampleRateHz, filterPreset, intensity),
+      };
+      const outputClip =
+        options.outputFormat === undefined
+          ? filteredClip
+          : convertAudioClip(filteredClip, options.outputFormat);
+      return [id, outputClip] as const;
+    }),
+  );
 }
