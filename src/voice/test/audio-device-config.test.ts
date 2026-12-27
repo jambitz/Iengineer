@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { resolveAudioOutputDeviceId } from "../audio-device-config";
 
 const devices = [
-  { id: 3, maxOutputChannels: 2 },
-  { id: 4, maxOutputChannels: 0 },
+  { id: 3, outputChannels: 2 },
+  { id: 4, outputChannels: 0 },
 ];
 
 describe("resolveAudioOutputDeviceId", () => {

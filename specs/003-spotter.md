@@ -41,9 +41,10 @@ Sector boundaries come from session info; confirm the field in the installed typ
 - Numbers are composed from clips; check that joins sound natural.
 - Filter: band-pass 300-3000 Hz, compression, light saturation, open/close click. Generation intensity is configurable with `IENGINEER_RADIO_INTENSITY` (0–1).
 - Clips are loaded at startup; no new process or disk access per call.
-- `AudioOutput` abstracts playback. The selected backend is `naudiodon2@2.5.0`/PortAudio: one persistent mono PCM16 stream, written in 10 ms chunks so an abort can take effect between chunks. An interrupt stops feeding the lower-priority call; it does not abort, quit, or reopen the native stream. The stream is closed after playback shuts down.
-- `naudiodon2` write callbacks confirm that a chunk was accepted by its native queue, not that it is already audible. Timing events must distinguish write submission from measured audio onset.
-- `IENGINEER_AUDIO_DEVICE_ID` selects a PortAudio output device by the ID shown by `pnpm radio-test --list-devices`; omit it or set `-1` to use the system default.
+- `AudioOutput` abstracts playback. The selected backend is `audify@1.10.1`/RtAudio: one persistent mono PCM16 stream, fed in 10 ms frames. An interrupt clears queued audio and stops feeding the lower-priority call; it does not stop, close, or reopen the native stream. The stream is closed after playback shuts down.
+- Audify's `write` queues PCM frames; queue submission is not audible onset. Timing events must distinguish write submission from measured audio onset.
+- Audify's release provides N-API prebuilds for Windows x64 and macOS x64/arm64. Node 24.24 supports N-API 10. The install script falls back to a CMake source build if no compatible prebuild is available.
+- `IENGINEER_AUDIO_DEVICE_ID` selects an Audify output device by the ID shown by `pnpm radio-test --list-devices`; omit it or set `-1` to use the system default.
 
 ## CLI
 `pnpm spotter` (live) and `pnpm spotter --replay <file>` printing each call with its session time.
@@ -60,7 +61,7 @@ Sector boundaries come from session info; confirm the field in the installed typ
 1. The iRacing spotter is not kept for damage details; disable it once this spotter is validated. Damage is not located by car part.
 2. Gap updates are given when a lap or sector ends.
 3. TTS is Kokoro via kokoro-js.
-4. Use `naudiodon2`/PortAudio for playback. `speaker` is the alternative if Windows compatibility or measured latency is unacceptable.
+4. Use `audify`/RtAudio for playback. `speaker` is the alternative if Windows compatibility or measured latency is unacceptable.
 
 ## Latency validation
-Record monotonic timestamps with a call ID at frame receipt, call creation, enqueue, dequeue, and first output write. The first-write timestamp measures submission to PortAudio, not audible onset. On Windows, run the sim and capture output through WASAPI loopback; identify the generated radio-open click in the capture, align capture and frame clocks, and calculate frame-to-audible-click p95 over a race-length run. Report the measured p95 against the 200 ms criterion. This hardware measurement remains outstanding.
+Record monotonic timestamps with a call ID at frame receipt, call creation, enqueue, dequeue, and first output write. The first-write timestamp measures submission to Audify's RtAudio queue, not audible onset. On Windows, run the sim and capture output through WASAPI loopback; identify the generated radio-open click in the capture, align capture and frame clocks, and calculate frame-to-audible-click p95 over a race-length run. Report the measured p95 against the 200 ms criterion. This hardware measurement remains outstanding.

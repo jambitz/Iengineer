@@ -1,6 +1,7 @@
-import type { DeviceInfo } from "naudiodon2";
-
-type OutputDevice = Pick<DeviceInfo, "id" | "maxOutputChannels">;
+interface OutputDevice {
+  id: number;
+  outputChannels: number;
+}
 
 export function resolveAudioOutputDeviceId(
   configuredDeviceId: string | undefined,
@@ -24,7 +25,7 @@ export function resolveAudioOutputDeviceId(
   }
   if (
     deviceId < 0 ||
-    !devices.some((device) => device.id === deviceId && device.maxOutputChannels > 0)
+    !devices.some((device) => device.id === deviceId && device.outputChannels > 0)
   ) {
     throw new RangeError("IENGINEER_AUDIO_DEVICE_ID must be -1 or a listed output device ID");
   }

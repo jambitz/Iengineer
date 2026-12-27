@@ -2,7 +2,7 @@ export * from "./audio-assets";
 export * from "./audio-device-config";
 export type { AudioOutput } from "./audio-output";
 export * from "./clear-debouncer";
-export * from "./naudiodon-output";
+export * from "./audify-output";
 export * from "./phrases";
 export * from "./priority-queue";
 export * from "./radio-test-options";

@@ -1,8 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { getDevices } from "naudiodon2";
 import { resolve } from "node:path";
 import { loadVoiceAssets } from "../voice-assets";
-import { NaudiodonAudioOutput } from "../naudiodon-output";
+import {
+  AudifyAudioOutput,
+  createRtAudio,
+  type RtAudioPort,
+} from "../audify-output";
 import { resolveAudioOutputDeviceId } from "../audio-device-config";
 import { parseRadioTestOptions } from "../radio-test-options";
 import { RadioQueue, type VoiceTimingEvent } from "../radio-queue";
@@ -22,18 +25,19 @@ const GAP_SAMPLE_PHRASES = [
 ];
 
 function printOutputDevices(
-  devices: ReturnType<typeof getDevices>,
+  devices: ReturnType<RtAudioPort["getDevices"]>,
   configuredDeviceId: number | undefined,
 ): void {
-  const outputDevices = devices.filter((device) => device.maxOutputChannels > 0);
+  const outputDevices = devices.filter((device) => device.outputChannels > 0);
   console.log("Available audio output devices:");
   if (outputDevices.length === 0) {
     console.log("  none");
   } else {
     for (const device of outputDevices) {
       const configured = configuredDeviceId === device.id ? " [configured]" : "";
+      const systemDefault = device.isDefaultOutput !== 0 ? " [system default]" : "";
       console.log(
-        `  ${device.id}: ${device.name} (${device.hostAPIName}, ${device.maxOutputChannels} output channels)${configured}`,
+        `  ${device.id}: ${device.name} (${device.outputChannels} output channels)${systemDefault}${configured}`,
       );
     }
   }
@@ -65,8 +69,9 @@ function printTimingEvent(event: VoiceTimingEvent): void {
 
 async function main(): Promise<void> {
   const { only, delayMs, listDevices } = parseRadioTestOptions(process.argv.slice(2));
-  const devices = getDevices();
-  const outputDevices = devices.filter((device) => device.maxOutputChannels > 0);
+  const audio = createRtAudio();
+  const devices = audio.getDevices();
+  const outputDevices = devices.filter((device) => device.outputChannels > 0);
   const deviceId = resolveAudioOutputDeviceId(
     process.env.IENGINEER_AUDIO_DEVICE_ID,
     outputDevices,
@@ -85,8 +90,9 @@ async function main(): Promise<void> {
     throw new Error("The radio-open voice clip is missing");
   }
 
-  const output = new NaudiodonAudioOutput(
+  const output = new AudifyAudioOutput(
     deviceId === undefined ? { sampleRateHz } : { sampleRateHz, deviceId },
+    { audio },
   );
   try {
     let onPriorityFourWriteStart: (() => void) | undefined;
