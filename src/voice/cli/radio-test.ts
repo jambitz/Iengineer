@@ -1,0 +1,144 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { getDevices } from "naudiodon2";
+import { resolve } from "node:path";
+import { loadVoiceAssets } from "../voice-assets";
+import { NaudiodonAudioOutput } from "../naudiodon-output";
+import { resolveAudioOutputDeviceId } from "../audio-device-config";
+import { parseRadioTestOptions } from "../radio-test-options";
+import { RadioQueue, type VoiceTimingEvent } from "../radio-queue";
+import type { Call } from "../priority-queue";
+
+const GAP_SAMPLE_PHRASES = [
+  "gap-ahead",
+  "number-1",
+  "point",
+  "number-2",
+  "seconds",
+  "gap-behind",
+  "number-2",
+  "point",
+  "number-5",
+  "seconds",
+];
+
+function printOutputDevices(
+  devices: ReturnType<typeof getDevices>,
+  configuredDeviceId: number | undefined,
+): void {
+  const outputDevices = devices.filter((device) => device.maxOutputChannels > 0);
+  console.log("Available audio output devices:");
+  if (outputDevices.length === 0) {
+    console.log("  none");
+  } else {
+    for (const device of outputDevices) {
+      const configured = configuredDeviceId === device.id ? " [configured]" : "";
+      console.log(
+        `  ${device.id}: ${device.name} (${device.hostAPIName}, ${device.maxOutputChannels} output channels)${configured}`,
+      );
+    }
+  }
+
+  if (configuredDeviceId === undefined || configuredDeviceId === -1) {
+    console.log("Using the system default output device.");
+  }
+}
+
+function createCall(
+  id: string,
+  priority: Call["priority"],
+  phraseIds: readonly string[],
+): Call<null> {
+  return {
+    id,
+    priority,
+    phraseIds,
+    createdAt: performance.now(),
+    isStillValid: () => true,
+  };
+}
+
+function printTimingEvent(event: VoiceTimingEvent): void {
+  console.log(
+    `${event.timestampMs.toFixed(1)} ms  ${event.callId}  ${event.stage}`,
+  );
+}
+
+async function main(): Promise<void> {
+  const { only, delayMs, listDevices } = parseRadioTestOptions(process.argv.slice(2));
+  const devices = getDevices();
+  const outputDevices = devices.filter((device) => device.maxOutputChannels > 0);
+  const deviceId = resolveAudioOutputDeviceId(
+    process.env.IENGINEER_AUDIO_DEVICE_ID,
+    outputDevices,
+  );
+  printOutputDevices(devices, deviceId);
+  if (listDevices) {
+    return;
+  }
+  if (outputDevices.length === 0) {
+    throw new Error("No audio output devices are available");
+  }
+
+  const clips = await loadVoiceAssets(resolve(process.cwd(), "assets", "voice"));
+  const sampleRateHz = clips.get("radio-open")?.sampleRateHz;
+  if (sampleRateHz === undefined) {
+    throw new Error("The radio-open voice clip is missing");
+  }
+
+  const output = new NaudiodonAudioOutput(
+    deviceId === undefined ? { sampleRateHz } : { sampleRateHz, deviceId },
+  );
+  try {
+    let onPriorityFourWriteStart: (() => void) | undefined;
+    const queue = new RadioQueue(output, clips, {
+      onTiming: (event) => {
+        printTimingEvent(event);
+        if (event.callId === "sample-gap-update" && event.stage === "output-write-start") {
+          onPriorityFourWriteStart?.();
+          onPriorityFourWriteStart = undefined;
+        }
+      },
+    });
+    if (only !== undefined) {
+      const phraseIds = only === "car-left" ? ["car-left"] : GAP_SAMPLE_PHRASES;
+      const priority = only === "car-left" ? 1 : 4;
+      const call = createCall(`sample-${only}`, priority, phraseIds);
+      if (!queue.enqueue(call, null)) {
+        throw new Error(`Could not enqueue the sample ${only} call`);
+      }
+      await queue.playNext(null);
+      return;
+    }
+
+    const priorityFourWriteStarted = new Promise<void>((resolveStarted) => {
+      onPriorityFourWriteStart = resolveStarted;
+    });
+    const gapUpdate = createCall("sample-gap-update", 4, GAP_SAMPLE_PHRASES);
+    if (!queue.enqueue(gapUpdate, null)) {
+      throw new Error("Could not enqueue the sample gap update");
+    }
+    const gapPlayback = queue.playNext(null);
+    await Promise.race([
+      priorityFourWriteStarted,
+      gapPlayback.then(() => {
+        throw new Error("The sample priority-four message ended before it could be interrupted");
+      }),
+    ]);
+    await delay(delayMs);
+
+    const sideCall = createCall("sample-car-left", 1, ["car-left"]);
+    if (!queue.enqueue(sideCall, null)) {
+      throw new Error("Could not enqueue the sample priority-one call");
+    }
+
+    await gapPlayback;
+    await queue.playNext(null);
+  } finally {
+    await output.close();
+  }
+}
+
+void main().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});
