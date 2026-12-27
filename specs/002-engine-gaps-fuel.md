@@ -39,7 +39,7 @@ Every value is `{ status: "ok", value, sampleCount }` or `{ status: "unknown", r
 
 **Fastest lap**: for practice, qualifying and race, the driver with the lowest valid best lap time, overall and in the player's class. Emit an event when the holder or time changes. Available in all three session types. Reset on session change.
 
-**Laps remaining**: in lap-limited races use the session value. In timed races estimate from time remaining and the leader's pace, counting the lap that finishes after time expires, and mark it `estimated: true`. Once the white flag is active, report 1; once checkered is active, report 0. Do not interpret the iRacing overtime timer reset as new race time. Print the session type/limits, reported lap/time remaining, flags, and leader pace inputs with each lap. Unknown without a leader pace unless a white/checkered flag resolves the finish state.
+**Laps remaining**: in lap-limited races use the session value. In timed races estimate from time remaining and the leader's clean-lap pace, counting the lap that finishes after time expires, and mark it `estimated: true`. If clean-lap pace is not yet available, use the leader's `CarIdxLastLapTime` only after the current lap index is at least 2, and mark that estimate low confidence. This ensures the opening lap (lap 0) is not used. Do not use `CarIdxBestLapTime` for this fallback because the SDK does not identify which lap produced that best time. Once the white flag is active, report 1; once checkered is active, report 0. Do not interpret the iRacing overtime timer reset as new race time. Print the session type/limits, reported lap/time remaining, flags, clean leader pace, and leader lap/last-lap inputs with each lap. If neither pace source is available, report unknown unless a white/checkered flag resolves the finish state.
 
 **Fuel per lap**: median of the last 5 clean laps with no refuel; at least 2 required.
 **Laps of fuel**: `fuelLiters / fuelLitersPerLap`, not rounded.
@@ -52,8 +52,10 @@ First lap and race start; rival in pits or gone from the world; rival overtakes 
 - [ ] Synthetic test: 3.0 s gap and 0.5 s/lap closing gives 6 laps.
 - [ ] Synthetic test: 2.5 L/lap and 25 L gives 10.0 laps.
 - [ ] Timed race with the white/checkered overtime timer reset never reports the reset duration as multiple race laps.
+- [ ] When clean leader pace is unavailable, timed laps remaining uses the leader's last completed non-opening lap at low confidence; an opening-lap time alone is insufficient.
 - [ ] Opening lap is excluded; pace and catch remain unknown before 3 clean laps and confidence is low at 3-4, normal at 5.
 - [ ] The first otherwise-valid clean lap is accepted when there is no 107% baseline and is not retrospectively reclassified.
+- [ ] Unknown catch reasons identify cars by number/name when available and refer to the player as `you`.
 - [ ] Every edge case above has a test.
 - [ ] Pace drop: a 0.6 s slowdown after 10 clean laps emits one warning; a 0.3 s one emits none.
 - [ ] Fastest lap is reported with the right driver in practice, qualifying and race, and resets between them.
@@ -61,7 +63,7 @@ First lap and race start; rival in pits or gone from the world; rival overtakes 
 - [ ] Replaying the same recording twice gives identical output.
 - [ ] On a real race recording, gaps are within 0.3 s of the values noted from the in-sim relative display.
 - [ ] Engine processes a frame in under 2 ms (p95).
-- [ ] `pnpm engine <recording>` prints each completed lap's time and clean status, named adjacent-car gaps, catch estimates and rates in both directions, pace and confidence, fuel per lap and fuel laps left, race laps remaining and its inputs, and fastest lap. Unknown estimates include their reason; available sample counts are shown except for fastest lap.
+- [ ] `pnpm engine <recording>` prints each completed lap's time and clean status, named adjacent-car gaps, catch estimates and rates in both directions, pace and confidence, fuel per lap and fuel laps left, race laps remaining with confidence when applicable and its inputs, and fastest lap. Unknown estimates include their reason; available sample counts are shown except for fastest lap.
 
 ## Decisions
 1. Pace uses the median; pace drop is a separate warning.

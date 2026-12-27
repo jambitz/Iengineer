@@ -55,6 +55,8 @@ export interface LapsRemainingInputs {
   sessionTimeRemainSeconds: number | null;
   sessionFlags: number | null;
   leaderPaceSecondsPerLap: number | null;
+  leaderCurrentLap: number | null;
+  leaderLastLapTimeSeconds: number | null;
 }
 
 export interface PaceDropValue {
@@ -89,6 +91,7 @@ export interface LapsRemainingValue {
   laps: number;
   /** True for the estimate in a timed race, false when the session reports it. */
   estimated: boolean;
+  confidence?: PaceConfidence;
 }
 
 export interface EngineState {
@@ -493,6 +496,19 @@ export function createEngine(config: EngineConfig = {}): Engine {
         (frame.sessionFlags & SESSION_FLAGS_CAUTION) !== 0;
 
       const playerCarIdx = frame.playerCarIdx ?? currentSession?.driverCarIdx ?? null;
+      const carLabelForReason = (carIdx: number | undefined): string => {
+        if (carIdx === undefined) {
+          return "unknown car";
+        }
+        if (carIdx === playerCarIdx) {
+          return "you";
+        }
+        const carNumber = driverCarNumbers.get(carIdx);
+        const driverName = driverNames.get(carIdx);
+        return [carNumber ? `#${carNumber}` : null, driverName || null]
+          .filter((part): part is string => part !== null)
+          .join(" ") || "unknown car";
+      };
 
       let completedLap: CompletedLapValue | null = null;
       frame.cars.forEach((car, carIdx) => {
@@ -613,9 +629,9 @@ export function createEngine(config: EngineConfig = {}): Engine {
         } else if (gap.status === "unknown") {
           reason = gap.reason;
         } else if (chaserPace === undefined) {
-          reason = `fewer than ${minPaceLaps} clean laps for car ${chaserCarIdx ?? "unknown"}`;
+          reason = `fewer than ${minPaceLaps} clean laps for ${carLabelForReason(chaserCarIdx)}`;
         } else if (targetPace === undefined) {
-          reason = `fewer than ${minPaceLaps} clean laps for car ${targetCarIdx ?? "unknown"}`;
+          reason = `fewer than ${minPaceLaps} clean laps for ${carLabelForReason(targetCarIdx)}`;
         } else {
           const rate = targetPace - chaserPace;
           const chaserLapCount =
@@ -690,22 +706,53 @@ export function createEngine(config: EngineConfig = {}): Engine {
       const lapLimited = sessionLapsLimit !== undefined && !unlimited;
       const reportedLaps = frame.sessionLapsRemainEx;
       const timeRemain = frame.sessionTimeRemainSeconds;
+      const leaderCarIdx = order?.[0]?.carIdx;
+      const leaderCar = leaderCarIdx === undefined ? undefined : frame.cars[leaderCarIdx];
       const leaderPace =
-        order?.[0] !== undefined ? paceOf(carStates.get(order[0].carIdx)) : undefined;
-      const timedEstimate = (): Estimate<LapsRemainingValue> =>
+        leaderCarIdx !== undefined ? paceOf(carStates.get(leaderCarIdx)) : undefined;
+      const leaderLastLapTime =
         kind === "race" &&
-        frame.sessionFlags !== null &&
-        frame.sessionFlags !== undefined &&
-        (frame.sessionFlags & SESSION_FLAGS_CHECKERED) !== 0
-          ? ok({ laps: 0, estimated: true }, 1)
-          : kind === "race" &&
-              frame.sessionFlags !== null &&
-              frame.sessionFlags !== undefined &&
-              (frame.sessionFlags & SESSION_FLAGS_WHITE) !== 0
-            ? ok({ laps: 1, estimated: true }, 1)
-            : timeRemain !== null && timeRemain !== undefined && leaderPace !== undefined
-              ? ok({ laps: Math.floor(timeRemain / leaderPace) + 1, estimated: true }, 1)
-              : unknown("timed session without a leader pace");
+        leaderCar?.lap !== null &&
+        leaderCar?.lap !== undefined &&
+        leaderCar.lap >= 2 &&
+        leaderCar.lastLapTimeSeconds !== null &&
+        leaderCar.lastLapTimeSeconds !== undefined &&
+        Number.isFinite(leaderCar.lastLapTimeSeconds) &&
+        leaderCar.lastLapTimeSeconds > 0
+          ? leaderCar.lastLapTimeSeconds
+          : undefined;
+      const timedEstimate = (): Estimate<LapsRemainingValue> => {
+        if (
+          kind === "race" &&
+          frame.sessionFlags !== null &&
+          frame.sessionFlags !== undefined &&
+          (frame.sessionFlags & SESSION_FLAGS_CHECKERED) !== 0
+        ) {
+          return ok({ laps: 0, estimated: true }, 1);
+        }
+        if (
+          kind === "race" &&
+          frame.sessionFlags !== null &&
+          frame.sessionFlags !== undefined &&
+          (frame.sessionFlags & SESSION_FLAGS_WHITE) !== 0
+        ) {
+          return ok({ laps: 1, estimated: true }, 1);
+        }
+        if (timeRemain !== null && timeRemain !== undefined) {
+          const pace = leaderPace ?? leaderLastLapTime;
+          if (pace !== undefined) {
+            const laps = Math.floor(timeRemain / pace) + 1;
+            return leaderPace === undefined
+              ? ok({ laps, estimated: true, confidence: "low" }, 1)
+              : ok({ laps, estimated: true }, 1);
+          }
+        }
+        return unknown(
+          kind === "race"
+            ? "timed race without a clean leader pace or non-opening lap time"
+            : "timed session without a leader pace",
+        );
+      };
 
       let lapsRemaining: Estimate<LapsRemainingValue>;
       if (lapLimited) {
@@ -849,6 +896,8 @@ export function createEngine(config: EngineConfig = {}): Engine {
           sessionTimeRemainSeconds: timeRemain ?? null,
           sessionFlags: frame.sessionFlags ?? null,
           leaderPaceSecondsPerLap: leaderPace ?? null,
+          leaderCurrentLap: leaderCar?.lap ?? null,
+          leaderLastLapTimeSeconds: leaderCar?.lastLapTimeSeconds ?? null,
         },
         fuelPerLap,
         lapsOfFuel,

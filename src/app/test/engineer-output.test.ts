@@ -55,6 +55,8 @@ describe("formatLap", () => {
     expect(output).toContain("gap behind #7 B. Behind");
     expect(output).toContain("catch ahead");
     expect(output).toContain("catch behind");
+    expect(output).toContain("fewer than 3 clean laps for you");
+    expect(output).toContain("fewer than 3 clean laps for #7 B. Behind");
     expect(output).toContain("closing rate");
     expect(output).toContain("samples");
     expect(output).toContain("fuel laps left");
@@ -81,5 +83,32 @@ describe("formatLap", () => {
     expect(output).toContain("unknown (gaps are race-only");
     expect(output).toContain("unknown (no valid best lap time yet)");
     expect(output).not.toContain(" - ");
+  });
+
+  it("labels the timed-race last-lap fallback as low confidence", () => {
+    const session = makeSession({
+      driverCarIdx: 1,
+      sessions: [{ sessionNum: 1, sessionType: "Race", sessionLaps: "unlimited" }],
+      drivers: [
+        { carIdx: 0, name: "A. Ahead", classId: 2708 },
+        { carIdx: 1, name: "P. Player", classId: 2708 },
+      ],
+    });
+    const frames = simulate({
+      playerCarIdx: 1,
+      durationSeconds: 120,
+      stepSeconds: 0.5,
+      sessionTimeRemainSeconds: 250,
+      cars: [
+        { carIdx: 0, classId: 2708, startProgress: 0.08, speed: 0.02, lastLapTimeSeconds: () => 100 },
+        { carIdx: 1, classId: 2708, startProgress: 0.02, speed: 0.02, lastLapTimeSeconds: () => 100 },
+      ],
+    });
+
+    const output = formatLap(run(createEngine(), frames, session));
+
+    expect(output).toContain("race laps remaining: 3 laps (estimated, low confidence)");
+    expect(output).toContain("leader lap=2");
+    expect(output).toContain("leader last lap=100 s");
   });
 });

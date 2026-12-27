@@ -106,7 +106,7 @@ function formatLapsRemainingInputs(state: EngineState): string {
       : `${inputs.sessionFlags} (${flagNames.length > 0 ? flagNames.join("+") : "neither white nor checkered"})`;
   const value = (number: number | null): string =>
     number === null ? "unknown" : Number.isInteger(number) ? String(number) : number.toFixed(2);
-  return `laps remaining inputs: session=${inputs.sessionType ?? "unknown"} #${inputs.sessionNum ?? "unknown"}; lap limit=${inputs.sessionLaps ?? "unknown"}; time limit=${inputs.sessionTime ?? "unknown"}; elapsed=${inputs.sessionTimeSeconds.toFixed(2)} s; SessionLapsRemainEx=${value(inputs.sessionLapsRemainEx)}; SessionTimeRemain=${value(inputs.sessionTimeRemainSeconds)} s; SessionFlags=${flags}; leader pace=${value(inputs.leaderPaceSecondsPerLap)} s/lap`;
+  return `laps remaining inputs: session=${inputs.sessionType ?? "unknown"} #${inputs.sessionNum ?? "unknown"}; lap limit=${inputs.sessionLaps ?? "unknown"}; time limit=${inputs.sessionTime ?? "unknown"}; elapsed=${inputs.sessionTimeSeconds.toFixed(2)} s; SessionLapsRemainEx=${value(inputs.sessionLapsRemainEx)}; SessionTimeRemain=${value(inputs.sessionTimeRemainSeconds)} s; SessionFlags=${flags}; leader pace=${value(inputs.leaderPaceSecondsPerLap)} s/lap; leader lap=${value(inputs.leaderCurrentLap)}; leader last lap=${value(inputs.leaderLastLapTimeSeconds)} s`;
 }
 
 export function formatLap(state: EngineState): string {
@@ -134,7 +134,7 @@ export function formatLap(state: EngineState): string {
     `fuel/lap: ${show(state.fuelPerLap, (value) => `${value.toFixed(2)} L`)}`,
     `fuel laps left: ${show(state.lapsOfFuel, (value) => value.toFixed(1))}`,
     `race laps remaining: ${show(state.lapsRemaining, (value: LapsRemainingValue) =>
-      `${value.laps} laps${value.estimated ? " (estimated)" : ""}`,
+      `${value.laps} laps${value.estimated ? ` (estimated${value.confidence === undefined ? "" : `, ${value.confidence} confidence`})` : ""}`,
     )}`,
     formatLapsRemainingInputs(state),
     `fastest lap: ${show(state.fastestLap, formatFastest, false)}`,

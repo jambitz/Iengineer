@@ -263,6 +263,47 @@ describe("pace and catch", () => {
     expect(state.lapsToCatch.status).toBe("unknown");
   });
 
+  it("uses car number and name in unknown catch reasons, and calls the player you", () => {
+    const frames = simulate({
+      playerCarIdx: 1,
+      durationSeconds: 150,
+      stepSeconds: 0.25,
+      cars: [
+        {
+          carIdx: 0,
+          classId: 2708,
+          startProgress: 0.08,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 100.5,
+        },
+        {
+          carIdx: 1,
+          classId: 2708,
+          startProgress: 0.02,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 100,
+        },
+        {
+          carIdx: 2,
+          classId: 2708,
+          startProgress: 0,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 99.5,
+        },
+      ],
+    });
+    const state = run(createEngine(), frames, RACE_SESSION);
+
+    expect(state.lapsToCatch).toMatchObject({
+      status: "unknown",
+      reason: "fewer than 3 clean laps for you",
+    });
+    expect(state.lapsToCatchBehind).toMatchObject({
+      status: "unknown",
+      reason: "fewer than 3 clean laps for #7 B. Behind",
+    });
+  });
+
   it("reports the car number and name of adjacent cars and estimates catch from behind", () => {
     const frames = simulate({
       playerCarIdx: 1,
@@ -594,6 +635,67 @@ describe("fastest lap", () => {
 });
 
 describe("laps remaining", () => {
+  it("uses the leader's last non-opening lap as a low-confidence timed fallback", () => {
+    const frames = simulate({
+      playerCarIdx: 1,
+      durationSeconds: 120,
+      stepSeconds: 0.5,
+      sessionTimeRemainSeconds: 250,
+      cars: [
+        { carIdx: 0, classId: 2708, startProgress: 0.08, speed: 0.02, lastLapTimeSeconds: () => 100 },
+        { carIdx: 1, classId: 2708, startProgress: 0.02, speed: 0.02, lastLapTimeSeconds: () => 100 },
+      ],
+    });
+    const state = run(createEngine(), frames, TIMED_RACE_SESSION);
+
+    expect(state.lapsRemaining).toMatchObject({
+      status: "ok",
+      value: { laps: 3, estimated: true, confidence: "low" },
+    });
+    expect(state.lapsRemainingInputs).toMatchObject({
+      leaderPaceSecondsPerLap: null,
+      leaderCurrentLap: 2,
+      leaderLastLapTimeSeconds: 100,
+    });
+  });
+
+  it("does not use an opening-lap time as the timed fallback", () => {
+    const frames = simulate({
+      playerCarIdx: 1,
+      durationSeconds: 60,
+      stepSeconds: 0.5,
+      sessionTimeRemainSeconds: 250,
+      cars: [
+        {
+          carIdx: 0,
+          classId: 2708,
+          startProgress: 0.08,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 100,
+          bestLapTimeSeconds: 95,
+        },
+        {
+          carIdx: 1,
+          classId: 2708,
+          startProgress: 0.02,
+          speed: 0.02,
+          lastLapTimeSeconds: () => 100,
+          bestLapTimeSeconds: 95,
+        },
+      ],
+    });
+    const state = run(createEngine(), frames, TIMED_RACE_SESSION);
+
+    expect(state.lapsRemaining).toMatchObject({
+      status: "unknown",
+      reason: "timed race without a clean leader pace or non-opening lap time",
+    });
+    expect(state.lapsRemainingInputs).toMatchObject({
+      leaderCurrentLap: 1,
+      leaderLastLapTimeSeconds: 100,
+    });
+  });
+
   it("uses white and checkered flags instead of an overtime timer reset", () => {
     const frames = simulate({
       playerCarIdx: 1,
