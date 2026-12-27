@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveServerMessage } from "@google/genai";
 import { decodeWavMono16 } from "../audio-assets";
-import { generateLiveClip, type LiveClip, type LiveConnect } from "../live-voice-generator";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createLiveConnect, generateLiveClip, type LiveClip, type LiveConnect } from "../live-voice-generator";
 import { generateVerifiedVoices, normalizeSpoken, trimSilence } from "../verified-voices";
 import { loadVoiceAssets } from "../voice-assets";
 import { VOICE_PHRASES } from "../phrases";
@@ -138,5 +140,24 @@ describe("generateLiveClip", () => {
         >[0]),
     });
     await expect(generateLiveClip(connect, "Clear", options)).rejects.toThrow("quota");
+  });
+});
+
+describe("createLiveConnect", () => {
+  it("opens the v1beta Live endpoint", async () => {
+    let requestedUrl = "";
+    const server = createServer();
+    server.on("upgrade", (request, socket) => {
+      requestedUrl = request.url ?? "";
+      socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const connect = createLiveConnect("fake-key", `http://127.0.0.1:${port}`);
+    await expect(
+      connect({ model: "m", callbacks: { onmessage: () => undefined } }),
+    ).rejects.toThrow();
+    server.close();
+    expect(requestedUrl).toContain("generativelanguage.v1beta.GenerativeService");
   });
 });

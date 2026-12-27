@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { generateVoiceAssets } from "../voice-generator";
-import { generateLiveClip } from "../live-voice-generator";
+import { createLiveConnect, generateLiveClip } from "../live-voice-generator";
 import { VOICE_PHRASES } from "../phrases";
 import { generateVerifiedVoices } from "../verified-voices";
 
@@ -38,8 +38,7 @@ if (values.provider === "kokoro") {
   }
   if (!(Number.isInteger(delayMs) && delayMs >= 0)) throw new Error("--delay-ms must be 0 or more");
 
-  const { GoogleGenAI } = await import("@google/genai");
-  const ai = new GoogleGenAI({ apiKey });
+  const connect = createLiveConnect(apiKey);
   const model = process.env.IENGINEER_LIVE_MODEL?.trim() || "gemini-3.8-live";
   const voiceName = process.env.IENGINEER_VOICE?.trim() || "Kore";
   // Staged apart from assets/voice so the current clips survive until approved.
@@ -54,7 +53,7 @@ if (values.provider === "kokoro") {
     model,
     voiceName,
     generate: (text) =>
-      generateLiveClip((params) => ai.live.connect(params), text, { model, voiceName }),
+      generateLiveClip(connect, text, { model, voiceName }),
     ...(limit === undefined ? {} : { limit }),
     delayMs,
     log: (message) => console.log(message),

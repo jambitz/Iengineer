@@ -1,4 +1,4 @@
-import { Modality, type LiveConnectParameters } from "@google/genai";
+import { GoogleGenAI, Modality, type LiveConnectParameters } from "@google/genai";
 import type { GeneratedSpeech } from "./voice-generator";
 
 export interface LiveSessionHandle {
@@ -24,6 +24,15 @@ const SYSTEM_INSTRUCTION = [
   "Add nothing, answer nothing and do not acknowledge.",
   "Deliver them firm, quick and clear.",
 ].join(" ");
+
+/** Live is not served on the SDK's default `v1` (the handshake returns 404). */
+export function createLiveConnect(apiKey: string, baseUrl?: string): LiveConnect {
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: "v1beta", ...(baseUrl === undefined ? {} : { baseUrl }) },
+  });
+  return (params) => ai.live.connect(params);
+}
 
 /** One session per phrase, so earlier phrases cannot leak into the next one. */
 export async function generateLiveClip(
