@@ -1,6 +1,12 @@
 export interface AudioClip {
   sampleRateHz: number;
+  channelCount?: 1 | 2;
   samples: Float32Array;
+}
+
+export interface AudioOutputFormat {
+  sampleRateHz: number;
+  channelCount: 1 | 2;
 }
 
 export const RADIO_OPEN_CLIP_ID = "radio-open";
@@ -27,8 +33,13 @@ export function joinAudioClips(
   if (clips.some((clip) => clip.sampleRateHz !== first.sampleRateHz)) {
     throw new RangeError("sample rates must match");
   }
+  const channelCount = getChannelCount(first);
+  if (clips.some((clip) => getChannelCount(clip) !== channelCount)) {
+    throw new RangeError("channel counts must match");
+  }
 
-  const silenceSamples = Math.round((first.sampleRateHz * silenceMs) / 1000);
+  const silenceSamples =
+    Math.round((first.sampleRateHz * silenceMs) / 1000) * channelCount;
   const sampleCount =
     clips.reduce((total, clip) => total + clip.samples.length, 0) +
     silenceSamples * Math.max(0, clips.length - 1);
@@ -38,12 +49,47 @@ export function joinAudioClips(
     samples.set(clip.samples, offset);
     offset += clip.samples.length + silenceSamples;
   }
-  return { sampleRateHz: first.sampleRateHz, samples };
+  return withChannelCount(first.sampleRateHz, channelCount, samples);
+}
+
+export function convertAudioClip(
+  clip: AudioClip,
+  outputFormat: AudioOutputFormat,
+): AudioClip {
+  if (!Number.isInteger(outputFormat.sampleRateHz) || outputFormat.sampleRateHz <= 0) {
+    throw new RangeError("output sample rate must be a positive integer");
+  }
+  if (outputFormat.channelCount !== 1 && outputFormat.channelCount !== 2) {
+    throw new RangeError("output channel count must be one or two");
+  }
+
+  const resampled = resampleAudioClip(clip, outputFormat.sampleRateHz);
+  const inputChannelCount = getChannelCount(resampled);
+  if (inputChannelCount === outputFormat.channelCount) {
+    return resampled;
+  }
+  if (inputChannelCount !== 1 || outputFormat.channelCount !== 2) {
+    throw new RangeError("only mono-to-stereo channel conversion is supported");
+  }
+
+  const stereoSamples = new Float32Array(resampled.samples.length * 2);
+  resampled.samples.forEach((sample, frame) => {
+    stereoSamples[frame * 2] = sample;
+    stereoSamples[frame * 2 + 1] = sample;
+  });
+  return {
+    sampleRateHz: resampled.sampleRateHz,
+    channelCount: 2,
+    samples: stereoSamples,
+  };
 }
 
 export function encodeWavMono16(clip: AudioClip): Buffer {
   if (!Number.isInteger(clip.sampleRateHz) || clip.sampleRateHz <= 0) {
     throw new RangeError("sample rate must be a positive integer");
+  }
+  if (getChannelCount(clip) !== 1) {
+    throw new RangeError("WAV must be mono 16-bit PCM");
   }
   if (clip.samples.some((sample) => !Number.isFinite(sample))) {
     throw new RangeError("audio samples must be finite");
@@ -123,4 +169,54 @@ export function decodeWavMono16(wav: Buffer): AudioClip {
     samples[index] = wav.readInt16LE(dataOffset + index * PCM_BYTES_PER_SAMPLE) / 32768;
   }
   return { sampleRateHz, samples };
+}
+
+function resampleAudioClip(clip: AudioClip, targetSampleRateHz: number): AudioClip {
+  if (!Number.isInteger(clip.sampleRateHz) || clip.sampleRateHz <= 0) {
+    throw new RangeError("sample rate must be a positive integer");
+  }
+  const channelCount = getChannelCount(clip);
+  if (clip.sampleRateHz === targetSampleRateHz) {
+    return clip;
+  }
+
+  const sourceFrameCount = clip.samples.length / channelCount;
+  const targetFrameCount = Math.round(
+    (sourceFrameCount * targetSampleRateHz) / clip.sampleRateHz,
+  );
+  const samples = new Float32Array(targetFrameCount * channelCount);
+  for (let targetFrame = 0; targetFrame < targetFrameCount; targetFrame += 1) {
+    const sourcePosition = (targetFrame * clip.sampleRateHz) / targetSampleRateHz;
+    const firstSourceFrame = Math.min(Math.floor(sourcePosition), sourceFrameCount - 1);
+    const secondSourceFrame = Math.min(firstSourceFrame + 1, sourceFrameCount - 1);
+    const fraction = sourcePosition - firstSourceFrame;
+    for (let channel = 0; channel < channelCount; channel += 1) {
+      const firstSample = clip.samples[firstSourceFrame * channelCount + channel] ?? 0;
+      const secondSample = clip.samples[secondSourceFrame * channelCount + channel] ?? 0;
+      samples[targetFrame * channelCount + channel] =
+        firstSample + (secondSample - firstSample) * fraction;
+    }
+  }
+  return withChannelCount(targetSampleRateHz, channelCount, samples);
+}
+
+function getChannelCount(clip: AudioClip): 1 | 2 {
+  const channelCount = clip.channelCount ?? 1;
+  if (
+    (channelCount !== 1 && channelCount !== 2) ||
+    clip.samples.length % channelCount !== 0
+  ) {
+    throw new RangeError("audio clip samples must contain complete mono or stereo frames");
+  }
+  return channelCount;
+}
+
+function withChannelCount(
+  sampleRateHz: number,
+  channelCount: 1 | 2,
+  samples: Float32Array,
+): AudioClip {
+  return channelCount === 1
+    ? { sampleRateHz, samples }
+    : { sampleRateHz, channelCount, samples };
 }

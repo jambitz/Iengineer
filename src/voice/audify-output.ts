@@ -7,7 +7,6 @@ import type { AudioOutput } from "./audio-output";
 interface AudifyBinding {
   RtAudio: typeof import("audify").RtAudio;
   RtAudioFormat: { RTAUDIO_SINT16: number };
-  RtAudioStreamFlags: { RTAUDIO_MINIMIZE_LATENCY: number };
 }
 
 const audify = createRequire(import.meta.url)("audify") as AudifyBinding;
@@ -28,6 +27,7 @@ export type RtAudioPort = Pick<
 
 export interface AudifyOutputOptions {
   sampleRateHz: number;
+  channelCount?: 1 | 2;
   deviceId?: number;
   chunkDurationMs?: number;
 }
@@ -56,6 +56,7 @@ export function createRtAudio(): RtAudioPort {
 export class AudifyAudioOutput implements AudioOutput {
   private readonly audio: RtAudioPort;
   private readonly sampleRateHz: number;
+  private readonly channelCount: 1 | 2;
   private readonly chunkSamples: number;
   private readonly frameDurationMs: number;
   private readonly wait: (durationMs: number, signal: AbortSignal) => Promise<void>;
@@ -74,37 +75,40 @@ export class AudifyAudioOutput implements AudioOutput {
     if (!Number.isFinite(chunkDurationMs) || chunkDurationMs <= 0) {
       throw new RangeError("chunk duration must be positive");
     }
+    const channelCount = options.channelCount ?? 1;
+    if (channelCount !== 1 && channelCount !== 2) {
+      throw new RangeError("channel count must be one or two");
+    }
 
     this.audio = dependencies.audio ?? createRtAudio();
     this.wait = dependencies.wait ?? waitForFrame;
     this.sampleRateHz = options.sampleRateHz;
-    this.chunkSamples = Math.max(
+    this.channelCount = channelCount;
+    const requestedChunkSamples = Math.max(
       1,
       Math.floor((this.sampleRateHz * chunkDurationMs) / 1000),
     );
-    this.frameDurationMs = (this.chunkSamples / this.sampleRateHz) * 1000;
 
     const deviceId =
       options.deviceId === undefined || options.deviceId === -1
         ? this.audio.getDefaultOutputDevice()
         : options.deviceId;
+    let actualChunkSamples: number;
     try {
-      this.audio.openStream(
-        { deviceId, nChannels: 1, firstChannel: 0 },
+      actualChunkSamples = this.audio.openStream(
+        { deviceId, nChannels: this.channelCount, firstChannel: 0 },
         null,
         audify.RtAudioFormat.RTAUDIO_SINT16 as Parameters<RtAudioPort["openStream"]>[2],
         this.sampleRateHz,
-        this.chunkSamples,
+        requestedChunkSamples,
         "Iengineer Radio",
         null,
         null,
-        audify.RtAudioStreamFlags.RTAUDIO_MINIMIZE_LATENCY as NonNullable<
-          Parameters<RtAudioPort["openStream"]>[8]
-        >,
-        (type, message) => {
-          this.streamError = new Error(`Audify audio error (${type}): ${message}`);
-        },
+        0 as NonNullable<Parameters<RtAudioPort["openStream"]>[8]>,
       );
+      if (!Number.isInteger(actualChunkSamples) || actualChunkSamples <= 0) {
+        throw new Error(`Audify returned an invalid frame size: ${actualChunkSamples}`);
+      }
       this.audio.start();
     } catch (error) {
       if (this.audio.isStreamOpen()) {
@@ -112,6 +116,8 @@ export class AudifyAudioOutput implements AudioOutput {
       }
       throw error;
     }
+    this.chunkSamples = actualChunkSamples;
+    this.frameDurationMs = (this.chunkSamples / this.sampleRateHz) * 1000;
   }
 
   async play(
@@ -128,6 +134,12 @@ export class AudifyAudioOutput implements AudioOutput {
     if (clip.sampleRateHz !== this.sampleRateHz) {
       throw new RangeError("audio clip sample rate does not match the output");
     }
+    if ((clip.channelCount ?? 1) !== this.channelCount) {
+      throw new RangeError("audio clip channel count does not match the output");
+    }
+    if (clip.samples.length % this.channelCount !== 0) {
+      throw new RangeError("audio clip samples must contain complete output frames");
+    }
 
     signal.throwIfAborted();
     this.playing = true;
@@ -142,19 +154,26 @@ export class AudifyAudioOutput implements AudioOutput {
     signal.addEventListener("abort", clearQueuedAudio, { once: true });
     try {
       let firstWrite = true;
-      for (let start = 0; start < clip.samples.length; start += this.chunkSamples) {
+      const sampleFrameCount = clip.samples.length / this.channelCount;
+      for (let startFrame = 0; startFrame < sampleFrameCount; startFrame += this.chunkSamples) {
         signal.throwIfAborted();
         this.throwStreamError();
+        this.throwIfStreamStopped();
         if (firstWrite) {
           onWriteStart?.();
           firstWrite = false;
         }
-        const end = Math.min(start + this.chunkSamples, clip.samples.length);
+        const start = startFrame * this.channelCount;
+        const end = Math.min(
+          (startFrame + this.chunkSamples) * this.channelCount,
+          clip.samples.length,
+        );
         this.audio.write(this.encodePcm16(clip.samples.subarray(start, end)));
         await this.wait(this.frameDurationMs, signal);
       }
       signal.throwIfAborted();
       this.throwStreamError();
+      this.throwIfStreamStopped();
     } catch (error) {
       this.throwStreamError();
       throw error;
@@ -183,7 +202,7 @@ export class AudifyAudioOutput implements AudioOutput {
   }
 
   private encodePcm16(samples: Float32Array): Buffer {
-    const pcm = Buffer.alloc(this.chunkSamples * 2);
+    const pcm = Buffer.alloc(this.chunkSamples * this.channelCount * 2);
     samples.forEach((sample, index) => {
       if (!Number.isFinite(sample)) {
         throw new RangeError("audio samples must be finite");
@@ -198,6 +217,12 @@ export class AudifyAudioOutput implements AudioOutput {
   private throwStreamError(): void {
     if (this.streamError !== undefined) {
       throw this.streamError;
+    }
+  }
+
+  private throwIfStreamStopped(): void {
+    if (!this.audio.isStreamRunning()) {
+      throw new Error("Audify audio stream stopped unexpectedly");
     }
   }
 }

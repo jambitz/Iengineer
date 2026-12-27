@@ -41,5 +41,14 @@ describe("generateVoiceAssets", () => {
     expect(openClick.samples.length).toBeGreaterThan(0);
     expect(closeClick.samples.length).toBeGreaterThan(0);
     expect(clips.get("car-left")?.sampleRateHz).toBe(24000);
+
+    const convertedClips = await loadVoiceAssets(outputDirectory, {
+      sampleRateHz: 48000,
+      channelCount: 2,
+    });
+    const convertedPhrase = convertedClips.get("car-left");
+    expect(convertedPhrase?.sampleRateHz).toBe(48000);
+    expect(convertedPhrase?.channelCount).toBe(2);
+    expect(convertedPhrase?.samples).toHaveLength(16);
   });
 });

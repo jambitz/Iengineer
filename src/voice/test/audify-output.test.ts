@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { decodeWavMono16, encodeWavMono16 } from "../audio-assets";
+import { getAudioOutputFormat } from "../audio-device-config";
 import type { RtAudioPort } from "../audify-output";
 import { AudifyAudioOutput } from "../audify-output";
 import { RadioQueue } from "../radio-queue";
 
-function createFakeAudio() {
+function createFakeAudio(frameSizeOverride?: number) {
   const state = {
     writes: [] as Buffer[],
     openArgs: undefined as Parameters<RtAudioPort["openStream"]> | undefined,
@@ -19,7 +20,7 @@ function createFakeAudio() {
     openStream: (...args) => {
       state.openArgs = args;
       state.openCount += 1;
-      return args[4];
+      return frameSizeOverride ?? args[4];
     },
     start: () => {
       state.startCount += 1;
@@ -82,6 +83,43 @@ describe("AudifyAudioOutput", () => {
     await output.close();
     expect(state.stopCount).toBe(1);
     expect(state.closeCount).toBe(1);
+  });
+
+  it("opens a stereo stream and writes interleaved stereo samples", async () => {
+    const { audio, state } = createFakeAudio(15);
+    const outputFormat = getAudioOutputFormat({
+      preferredSampleRate: 48000,
+      outputChannels: 2,
+    });
+    const output = new AudifyAudioOutput(
+      { ...outputFormat, deviceId: 3, chunkDurationMs: 10 },
+      { audio, wait: async () => {} },
+    );
+
+    await output.play(
+      {
+        sampleRateHz: 48000,
+        channelCount: 2,
+        samples: Float32Array.from([0.25, -0.25, 0.5, -0.5]),
+      },
+      new AbortController().signal,
+    );
+
+    expect(state.openArgs?.[0]).toEqual({
+      deviceId: 3,
+      nChannels: 2,
+      firstChannel: 0,
+    });
+    expect(state.openArgs?.[3]).toBe(48000);
+    expect(state.openArgs?.[4]).toBe(480);
+    expect(state.openArgs?.[8]).toBe(0);
+    expect(state.openArgs).toHaveLength(9);
+    expect(state.writes[0]?.length).toBe(60);
+    expect(
+      Array.from({ length: 4 }, (_, index) => state.writes[0]?.readInt16LE(index * 2)),
+    ).toEqual([8192, -8192, 16384, -16384]);
+
+    await output.close();
   });
 
   it("clears queued audio and sends the interrupting call through the same stream", async () => {

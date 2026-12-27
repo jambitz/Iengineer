@@ -1,6 +1,28 @@
+import type { AudioOutputFormat } from "./audio-assets";
+
 interface OutputDevice {
   id: number;
   outputChannels: number;
+}
+
+interface AudioOutputDeviceCapabilities {
+  preferredSampleRate: number;
+  outputChannels: number;
+}
+
+export function getAudioOutputFormat(
+  device: AudioOutputDeviceCapabilities,
+): AudioOutputFormat {
+  if (!Number.isInteger(device.preferredSampleRate) || device.preferredSampleRate <= 0) {
+    throw new RangeError("device preferred sample rate must be a positive integer");
+  }
+  if (!Number.isInteger(device.outputChannels) || device.outputChannels < 1) {
+    throw new RangeError("device must have at least one output channel");
+  }
+  return {
+    sampleRateHz: device.preferredSampleRate,
+    channelCount: device.outputChannels >= 2 ? 2 : 1,
+  };
 }
 
 export function resolveAudioOutputDeviceId(

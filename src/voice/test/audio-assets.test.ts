@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { decodeWavMono16, encodeWavMono16, joinAudioClips } from "../audio-assets";
+import {
+  convertAudioClip,
+  decodeWavMono16,
+  encodeWavMono16,
+  joinAudioClips,
+} from "../audio-assets";
 import { phraseIdsForNumber } from "../phrases";
 
 describe("voice audio assets", () => {
@@ -34,6 +39,51 @@ describe("voice audio assets", () => {
         0,
       ),
     ).toThrow("sample rates must match");
+  });
+
+  it("resamples 24 kHz clips to 48 kHz and 44.1 kHz without changing duration", () => {
+    const samples = Float32Array.from({ length: 24000 }, (_, index) => index / 24000);
+    const clip = { sampleRateHz: 24000, samples };
+
+    const at48kHz = convertAudioClip(clip, { sampleRateHz: 48000, channelCount: 1 });
+    const at44kHz = convertAudioClip(clip, { sampleRateHz: 44100, channelCount: 1 });
+
+    expect(at48kHz.samples).toHaveLength(48000);
+    expect(at48kHz.samples[2]).toBe(samples[1]);
+    expect(at48kHz.samples[1]).toBeCloseTo(1 / 48000);
+    expect(at44kHz.samples).toHaveLength(44100);
+    expect(at44kHz.samples[1]).toBeCloseTo(1 / 44100);
+  });
+
+  it("duplicates mono samples into interleaved stereo during conversion", () => {
+    const stereo = convertAudioClip(
+      { sampleRateHz: 24000, samples: Float32Array.from([0.25, -0.5]) },
+      { sampleRateHz: 24000, channelCount: 2 },
+    );
+
+    expect(stereo.channelCount).toBe(2);
+    expect([...stereo.samples]).toEqual([0.25, 0.25, -0.5, -0.5]);
+  });
+
+  it("joins stereo clips with silence in both channels", () => {
+    const joined = joinAudioClips(
+      [
+        {
+          sampleRateHz: 1000,
+          channelCount: 2,
+          samples: Float32Array.from([0.25, -0.25]),
+        },
+        {
+          sampleRateHz: 1000,
+          channelCount: 2,
+          samples: Float32Array.from([-0.5, 0.5]),
+        },
+      ],
+      1,
+    );
+
+    expect(joined.channelCount).toBe(2);
+    expect([...joined.samples]).toEqual([0.25, -0.25, 0, 0, -0.5, 0.5]);
   });
 
   it("composes natural number clip IDs for supported values", () => {

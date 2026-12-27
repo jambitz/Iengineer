@@ -6,7 +6,10 @@ import {
   createRtAudio,
   type RtAudioPort,
 } from "../audify-output";
-import { resolveAudioOutputDeviceId } from "../audio-device-config";
+import {
+  getAudioOutputFormat,
+  resolveAudioOutputDeviceId,
+} from "../audio-device-config";
 import { parseRadioTestOptions } from "../radio-test-options";
 import { RadioQueue, type VoiceTimingEvent } from "../radio-queue";
 import type { Call } from "../priority-queue";
@@ -36,8 +39,10 @@ function printOutputDevices(
     for (const device of outputDevices) {
       const configured = configuredDeviceId === device.id ? " [configured]" : "";
       const systemDefault = device.isDefaultOutput !== 0 ? " [system default]" : "";
+      const sampleRates =
+        device.sampleRates.length === 0 ? "not reported" : device.sampleRates.join(", ");
       console.log(
-        `  ${device.id}: ${device.name} (${device.outputChannels} output channels)${systemDefault}${configured}`,
+        `  ${device.id}: ${device.name} (${device.outputChannels} output channels; supported rates: ${sampleRates} Hz; preferred: ${device.preferredSampleRate} Hz)${systemDefault}${configured}`,
       );
     }
   }
@@ -84,14 +89,20 @@ async function main(): Promise<void> {
     throw new Error("No audio output devices are available");
   }
 
-  const clips = await loadVoiceAssets(resolve(process.cwd(), "assets", "voice"));
-  const sampleRateHz = clips.get("radio-open")?.sampleRateHz;
-  if (sampleRateHz === undefined) {
-    throw new Error("The radio-open voice clip is missing");
+  const selectedDeviceId =
+    deviceId === undefined || deviceId === -1 ? audio.getDefaultOutputDevice() : deviceId;
+  const selectedDevice = outputDevices.find((device) => device.id === selectedDeviceId);
+  if (selectedDevice === undefined) {
+    throw new Error(`Audio output device ${selectedDeviceId} is not available`);
   }
+  const outputFormat = getAudioOutputFormat(selectedDevice);
+  const clips = await loadVoiceAssets(
+    resolve(process.cwd(), "assets", "voice"),
+    outputFormat,
+  );
 
   const output = new AudifyAudioOutput(
-    deviceId === undefined ? { sampleRateHz } : { sampleRateHz, deviceId },
+    { ...outputFormat, deviceId: selectedDevice.id },
     { audio },
   );
   try {
