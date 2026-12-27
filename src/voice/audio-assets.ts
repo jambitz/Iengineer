@@ -38,17 +38,21 @@ export function joinAudioClips(
   if (clips.some((clip) => getChannelCount(clip) !== channelCount)) {
     throw new RangeError("channel counts must match");
   }
+  const nonEmptyClips = clips.filter((clip) => clip.samples.length > 0);
 
   const silenceSamples =
     Math.round((first.sampleRateHz * silenceMs) / 1000) * channelCount;
   const sampleCount =
-    clips.reduce((total, clip) => total + clip.samples.length, 0) +
-    silenceSamples * Math.max(0, clips.length - 1);
+    nonEmptyClips.reduce((total, clip) => total + clip.samples.length, 0) +
+    silenceSamples * Math.max(0, nonEmptyClips.length - 1);
   const samples = new Float32Array(sampleCount);
   let offset = 0;
-  for (const clip of clips) {
+  for (const [index, clip] of nonEmptyClips.entries()) {
     samples.set(clip.samples, offset);
-    offset += clip.samples.length + silenceSamples;
+    offset += clip.samples.length;
+    if (index < nonEmptyClips.length - 1) {
+      offset += silenceSamples;
+    }
   }
   return withChannelCount(first.sampleRateHz, channelCount, samples);
 }
@@ -130,6 +134,43 @@ export function convertAudioClip(
     channelCount: 2,
     samples: stereoSamples,
   };
+}
+
+export function fadeAudioClip(
+  clip: AudioClip,
+  fadeDurationMs = 5,
+): AudioClip {
+  if (!Number.isFinite(fadeDurationMs) || fadeDurationMs < 0) {
+    throw new RangeError("fade duration must be a non-negative number");
+  }
+  if (!Number.isInteger(clip.sampleRateHz) || clip.sampleRateHz <= 0) {
+    throw new RangeError("sample rate must be a positive integer");
+  }
+  const channelCount = getChannelCount(clip);
+  if (fadeDurationMs === 0 || clip.samples.length === 0) {
+    return clip;
+  }
+
+  const frameCount = clip.samples.length / channelCount;
+  const fadeFrames = Math.max(
+    1,
+    Math.round((clip.sampleRateHz * fadeDurationMs) / 1000),
+  );
+  const samples = clip.samples.slice();
+  for (let frame = 0; frame < frameCount; frame += 1) {
+    const fadeIn = Math.min(1, frame / fadeFrames);
+    const fadeOut = Math.min(1, (frameCount - frame - 1) / fadeFrames);
+    const gain = Math.min(fadeIn, fadeOut);
+    for (let channel = 0; channel < channelCount; channel += 1) {
+      const sampleIndex = frame * channelCount + channel;
+      const sample = samples[sampleIndex];
+      if (sample === undefined) {
+        throw new Error("audio sample index is out of range");
+      }
+      samples[sampleIndex] = gain === 0 ? 0 : sample * gain;
+    }
+  }
+  return withChannelCount(clip.sampleRateHz, channelCount, samples);
 }
 
 export function encodeWavMono16(clip: AudioClip): Buffer {

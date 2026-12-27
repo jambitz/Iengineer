@@ -4,6 +4,7 @@ import {
   createRadioBeep,
   createRadioClick,
   createRadioStaticBed,
+  resolveRadioBeepPreset,
 } from "../radio-filter";
 
 function tone(frequencyHz: number, sampleRateHz: number): Float32Array {
@@ -18,6 +19,12 @@ function rms(samples: Float32Array): number {
 }
 
 describe("radio filter", () => {
+  it("defaults radio beeps to none and validates configured presets", () => {
+    expect(resolveRadioBeepPreset(undefined)).toBe("none");
+    expect(resolveRadioBeepPreset("double")).toBe("double");
+    expect(() => resolveRadioBeepPreset("alarm")).toThrow(/IENGINEER_RADIO_BEEP/);
+  });
+
   it("attenuates frequencies outside the specified voice band", () => {
     const sampleRateHz = 24000;
     const lowTone = tone(100, sampleRateHz);
@@ -54,11 +61,13 @@ describe("radio filter", () => {
   });
 
   it("creates three distinct beeps and a deterministic static bed", () => {
+    const none = createRadioBeep(24000, "none");
     const single = createRadioBeep(24000, "single");
     const double = createRadioBeep(24000, "double");
     const squelch = createRadioBeep(24000, "squelch");
     const staticBed = createRadioStaticBed(24000);
 
+    expect(none.samples).toHaveLength(0);
     expect(single.samples.length).toBeLessThan(double.samples.length);
     expect(double.samples.filter((sample) => sample === 0).length).toBeGreaterThan(500);
     expect(squelch.samples).not.toEqual(single.samples);

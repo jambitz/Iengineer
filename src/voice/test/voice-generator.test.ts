@@ -42,6 +42,10 @@ describe("generateVoiceAssets", () => {
     expect(openClick.samples.length).toBeGreaterThan(0);
     expect(closeClick.samples.length).toBeGreaterThan(0);
     expect(clips.get("car-left")?.sampleRateHz).toBe(24000);
+    expect(clips.get("radio-open")?.samples).toHaveLength(0);
+    expect(clips.get("radio-close")?.samples).toHaveLength(0);
+    expect(clips.get("car-left")?.samples[0]).toBe(0);
+    expect(clips.get("car-left")?.samples.at(-1)).toBe(0);
 
     const convertedClips = await loadVoiceAssets(outputDirectory, {
       outputFormat: { sampleRateHz: 48000, channelCount: 2 },
@@ -53,6 +57,14 @@ describe("generateVoiceAssets", () => {
     expect(convertedPhrase?.channelCount).toBe(2);
     expect(convertedPhrase?.samples).toHaveLength(16);
     expect(convertedClips.get("radio-open")?.sampleRateHz).toBe(48000);
+    expect(convertedClips.get("radio-open")?.samples.length).toBeGreaterThan(0);
+    expect(convertedClips.get("radio-close")?.samples.length).toBe(
+      convertedClips.get("radio-open")?.samples.length,
+    );
+    expect(convertedClips.get("radio-open")?.samples[0]).toBe(0);
+    expect(convertedClips.get("radio-open")?.samples.at(-1)).toBe(0);
+    expect(convertedClips.get("radio-close")?.samples[0]).toBe(0);
+    expect(convertedClips.get("radio-close")?.samples.at(-1)).toBe(0);
     expect(convertedClips.has("radio-static")).toBe(true);
   });
 });

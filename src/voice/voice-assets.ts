@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   convertAudioClip,
   decodeWavMono16,
+  fadeAudioClip,
   RADIO_STATIC_CLIP_ID,
   RADIO_CLOSE_CLIP_ID,
   RADIO_OPEN_CLIP_ID,
@@ -45,11 +46,11 @@ export async function loadVoiceAssets(
     throw new Error("voice clip manifest is empty");
   }
   const filterPreset = options.filterPreset ?? "medium";
+  const beepPreset = options.beepPreset ?? "none";
   const intensity = options.intensity ?? 1;
   const generatedEntries: readonly (readonly [string, AudioClip])[] = [
-    ...(options.beepPreset === undefined
-      ? []
-      : [[RADIO_OPEN_CLIP_ID, createRadioBeep(sampleRateHz, options.beepPreset)] as const]),
+    [RADIO_OPEN_CLIP_ID, createRadioBeep(sampleRateHz, beepPreset)],
+    [RADIO_CLOSE_CLIP_ID, createRadioBeep(sampleRateHz, beepPreset)],
     ...(filterPreset === "heavy"
       ? [[RADIO_STATIC_CLIP_ID, createRadioStaticBed(sampleRateHz)] as const]
       : []),
@@ -68,7 +69,7 @@ export async function loadVoiceAssets(
         options.outputFormat === undefined
           ? filteredClip
           : convertAudioClip(filteredClip, options.outputFormat);
-      return [id, outputClip] as const;
+      return [id, fadeAudioClip(outputClip)] as const;
     }),
   );
 }

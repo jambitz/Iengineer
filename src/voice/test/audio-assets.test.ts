@@ -3,6 +3,7 @@ import {
   convertAudioClip,
   decodeWavMono16,
   encodeWavMono16,
+  fadeAudioClip,
   joinAudioClips,
 } from "../audio-assets";
 import { phraseIdsForNumber } from "../phrases";
@@ -39,6 +40,29 @@ describe("voice audio assets", () => {
         0,
       ),
     ).toThrow("sample rates must match");
+  });
+
+  it("does not insert silence for empty open or close clips", () => {
+    const joined = joinAudioClips([
+      { sampleRateHz: 24000, samples: new Float32Array() },
+      { sampleRateHz: 24000, samples: new Float32Array([0.5, -0.5]) },
+      { sampleRateHz: 24000, samples: new Float32Array() },
+    ]);
+
+    expect([...joined.samples]).toEqual([0.5, -0.5]);
+  });
+
+  it("fades every channel to silence at both clip boundaries", () => {
+    const faded = fadeAudioClip(
+      {
+        sampleRateHz: 1000,
+        channelCount: 2,
+        samples: Float32Array.from([1, -1, 1, -1, 1, -1]),
+      },
+      1,
+    );
+
+    expect([...faded.samples]).toEqual([0, 0, 1, -1, 0, 0]);
   });
 
   it("resamples 24 kHz clips to 48 kHz and 44.1 kHz without changing duration", () => {

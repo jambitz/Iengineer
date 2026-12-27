@@ -13,7 +13,7 @@ export interface RadioTestOptions {
   delayMs: number;
   listDevices: boolean;
   filterPreset: RadioFilterPreset;
-  beepPreset: RadioBeepPreset | undefined;
+  beepPreset: RadioBeepPreset;
 }
 
 const DEFAULT_INTERRUPT_DELAY_MS = 2000;
@@ -43,9 +43,9 @@ export function parseRadioTestOptions(args: readonly string[]): RadioTestOptions
   if (!isRadioFilterPreset(filterPreset)) {
     throw new RangeError("--filter must be light, medium, or heavy");
   }
-  const beepPreset = values.beep;
-  if (beepPreset !== undefined && !isRadioBeepPreset(beepPreset)) {
-    throw new RangeError("--beep must be single, double, or squelch");
+  const beepPreset = values.beep ?? "none";
+  if (!isRadioBeepPreset(beepPreset)) {
+    throw new RangeError("--beep must be none, single, double, or squelch");
   }
 
   let delayMs = DEFAULT_INTERRUPT_DELAY_MS;

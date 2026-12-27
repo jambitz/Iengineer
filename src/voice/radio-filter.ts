@@ -3,7 +3,7 @@ import type { AudioClip } from "./audio-assets";
 export const RADIO_FILTER_PRESETS = ["light", "medium", "heavy"] as const;
 export type RadioFilterPreset = (typeof RADIO_FILTER_PRESETS)[number];
 
-export const RADIO_BEEP_PRESETS = ["single", "double", "squelch"] as const;
+export const RADIO_BEEP_PRESETS = ["none", "single", "double", "squelch"] as const;
 export type RadioBeepPreset = (typeof RADIO_BEEP_PRESETS)[number];
 
 interface BiquadCoefficients {
@@ -121,6 +121,16 @@ export function isRadioBeepPreset(value: string): value is RadioBeepPreset {
   return RADIO_BEEP_PRESETS.some((preset) => preset === value);
 }
 
+export function resolveRadioBeepPreset(value: string | undefined): RadioBeepPreset {
+  const preset = value ?? "none";
+  if (!isRadioBeepPreset(preset)) {
+    throw new RangeError(
+      "IENGINEER_RADIO_BEEP must be none, single, double, or squelch",
+    );
+  }
+  return preset;
+}
+
 export function applyRadioFilter(
   samples: Float32Array,
   sampleRateHz: number,
@@ -178,6 +188,9 @@ export function createRadioBeep(
     throw new RangeError(`unknown radio beep preset: ${preset}`);
   }
 
+  if (preset === "none") {
+    return { sampleRateHz, samples: new Float32Array(0) };
+  }
   if (preset === "single") {
     return {
       sampleRateHz,

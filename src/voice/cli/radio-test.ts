@@ -107,13 +107,11 @@ async function main(): Promise<void> {
     {
       outputFormat,
       filterPreset,
-      ...(beepPreset === undefined ? {} : { beepPreset }),
+      beepPreset,
       intensity,
     },
   );
-  console.log(
-    `Radio filter: ${filterPreset}; opening beep: ${beepPreset ?? "click"}`,
-  );
+  console.log(`Radio filter: ${filterPreset}; radio beeps: ${beepPreset}`);
 
   const output = new AudifyAudioOutput(
     { ...outputFormat, deviceId: selectedDevice.id },

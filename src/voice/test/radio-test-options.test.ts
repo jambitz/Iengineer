@@ -8,14 +8,14 @@ describe("parseRadioTestOptions", () => {
       delayMs: 2000,
       listDevices: false,
       filterPreset: "medium",
-      beepPreset: undefined,
+      beepPreset: "none",
     });
     expect(parseRadioTestOptions(["--delay", "2000"])).toEqual({
       only: undefined,
       delayMs: 2000,
       listDevices: false,
       filterPreset: "medium",
-      beepPreset: undefined,
+      beepPreset: "none",
     });
   });
 
@@ -29,6 +29,10 @@ describe("parseRadioTestOptions", () => {
       filterPreset: "heavy",
       beepPreset: "double",
     });
+  });
+
+  it("allows disabling both radio beeps explicitly", () => {
+    expect(parseRadioTestOptions(["--beep", "none"]).beepPreset).toBe("none");
   });
 
   it("rejects unsupported calls and invalid or inapplicable delays", () => {

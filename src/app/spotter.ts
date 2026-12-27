@@ -11,6 +11,7 @@ import {
   resolveAudioOutputDeviceId,
 } from "../voice/audio-device-config";
 import { RadioQueue } from "../voice/radio-queue";
+import { resolveRadioBeepPreset } from "../voice/radio-filter";
 import {
   formatSpotterCall,
   SpotterRules,
@@ -86,9 +87,11 @@ async function main(): Promise<void> {
     if (!Number.isFinite(intensity) || intensity < 0 || intensity > 1) {
       throw new RangeError("IENGINEER_RADIO_INTENSITY must be between 0 and 1");
     }
+    const beepPreset = resolveRadioBeepPreset(process.env.IENGINEER_RADIO_BEEP);
     const clips = await loadVoiceAssets(resolve("assets", "voice"), {
       outputFormat,
       filterPreset: "medium",
+      beepPreset,
       intensity,
     });
     output = new AudifyAudioOutput(
