@@ -41,7 +41,7 @@ For a known `Race` session, suppress a blue activation while the player's lap is
 - "Straight" means absolute steering angle <= 0.10 rad and throttle >= 0.80 continuously for 1 s. The spotter rules expose these thresholds as configuration.
 
 ## Audio
-- English. Phrases are listed in one file; `pnpm voices` generates them with `kokoro-js` and writes WAV clips to `assets/voice`. It uses the installed `KokoroTTS.from_pretrained(modelId, options)` and `generate(text, options)` API (`kokoro-js@1.2.1`), with the `q8` CPU model. The returned `RawAudio` supplies `audio` and `sampling_rate`. Model retrieval is generation-time only; playback must not load a model or use the network.
+- English. Phrases are listed in one file; `pnpm voices` generates them with Gemini Live (`gemini-3.8-live`, voice `Kore`) into `assets/voice-gemini/` and verifies each clip's transcription before accepting it. Approved WAVs are copied to `assets/voice/`. Generation happens offline before driving; playback must not use the network or load a model.
 - Numbers are composed from clips; check that joins sound natural.
 - Radio filtering is selectable: `light` uses a 300-3000 Hz band-pass, `medium` narrows it to 400-2800 Hz, and `heavy` uses a 500-2500 Hz band-pass with cascaded biquads, strong compression and saturation. Heavy mode adds a low-level static bed only during an open transmission; it stops before the closing clip.
 - `pnpm voices` writes unfiltered phrase and click WAVs. At startup, apply the selected filter once to each phrase and configured beep clip, then resample to the selected output format and apply a 5 ms fade-in/out to avoid boundary pops. `IENGINEER_RADIO_INTENSITY` controls the filter blend from 0 (bypass) to 1 (full effect).
@@ -73,7 +73,7 @@ For a known `Race` session, suppress a blue activation while the player's lap is
 ## Decisions
 1. The iRacing spotter is not kept for damage details; disable it once this spotter is validated. Damage is not located by car part.
 2. Gap updates are given once per completed lap; sector reporting is deferred.
-3. TTS is Kokoro via kokoro-js.
+3. Pre-generated spotter clips use Gemini Live (`gemini-3.8-live`, voice `Kore`). `kokoro-js` has been removed (see spec 004).
 4. Use `audify`/RtAudio for playback. `speaker` is the alternative if Windows compatibility or measured latency is unacceptable.
 
 ## Latency validation

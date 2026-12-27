@@ -200,6 +200,99 @@ export class AudifyAudioOutput implements AudioOutput {
     }
   }
 
+  async playStream(
+    chunks: AsyncIterable<AudioClip>,
+    signal: AbortSignal,
+    onWriteStart?: () => void,
+  ): Promise<void> {
+    if (this.closed) {
+      throw new Error("audio output is closed");
+    }
+    if (this.playing) {
+      throw new Error("audio output does not support concurrent playback");
+    }
+
+    signal.throwIfAborted();
+    this.playing = true;
+    const clearQueuedAudio = () => {
+      try {
+        this.audio.clearOutputQueue();
+      } catch (error) {
+        this.streamError =
+          error instanceof Error ? error : new Error(String(error));
+      }
+    };
+    signal.addEventListener("abort", clearQueuedAudio, { once: true });
+    try {
+      const frameSamples = this.chunkSamples * this.channelCount;
+      let pending = new Float32Array(0);
+      let firstWrite = true;
+      let totalFramesWritten = 0;
+      const startTimeMs = performance.now();
+
+      const writeFrame = (samples: Float32Array): void => {
+        signal.throwIfAborted();
+        this.throwStreamError();
+        this.throwIfStreamStopped();
+        if (firstWrite) {
+          onWriteStart?.();
+          firstWrite = false;
+        }
+        this.audio.write(this.encodePcm16(samples));
+        totalFramesWritten += this.chunkSamples;
+      };
+
+      for await (const clip of chunks) {
+        signal.throwIfAborted();
+        if (clip.sampleRateHz !== this.sampleRateHz) {
+          throw new RangeError("audio clip sample rate does not match the output");
+        }
+        if ((clip.channelCount ?? 1) !== this.channelCount) {
+          throw new RangeError("audio clip channel count does not match the output");
+        }
+        if (clip.samples.length % this.channelCount !== 0) {
+          throw new RangeError("audio clip samples must contain complete output frames");
+        }
+        if (clip.samples.length === 0) {
+          continue;
+        }
+
+        const merged = new Float32Array(pending.length + clip.samples.length);
+        merged.set(pending, 0);
+        merged.set(clip.samples, pending.length);
+
+        let offset = 0;
+        while (offset + frameSamples <= merged.length) {
+          writeFrame(merged.subarray(offset, offset + frameSamples));
+          offset += frameSamples;
+        }
+        pending = merged.subarray(offset).slice();
+      }
+
+      if (pending.length > 0) {
+        writeFrame(pending);
+      }
+
+      signal.throwIfAborted();
+      this.throwStreamError();
+      this.throwIfStreamStopped();
+      const totalDurationMs = (totalFramesWritten / this.sampleRateHz) * 1000;
+      const remainingMs = totalDurationMs - (performance.now() - startTimeMs);
+      if (remainingMs > 0) {
+        await this.wait(remainingMs, signal);
+      }
+      signal.throwIfAborted();
+      this.throwStreamError();
+      this.throwIfStreamStopped();
+    } catch (error) {
+      this.throwStreamError();
+      throw error;
+    } finally {
+      signal.removeEventListener("abort", clearQueuedAudio);
+      this.playing = false;
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) {
       return;

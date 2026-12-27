@@ -72,10 +72,22 @@ function coefficients(cutoffHz: number, sampleRateHz: number, highPass: boolean)
   };
 }
 
-function filter(samples: Float32Array, coeff: BiquadCoefficients): Float32Array {
+interface BiquadStageState {
+  state1: number;
+  state2: number;
+}
+
+export interface StreamingRadioFilter {
+  process(samples: Float32Array): Float32Array;
+}
+
+function filterWithState(
+  samples: Float32Array,
+  coeff: BiquadCoefficients,
+  state: BiquadStageState,
+): Float32Array {
   const output = new Float32Array(samples.length);
-  let state1 = 0;
-  let state2 = 0;
+  let { state1, state2 } = state;
   for (let index = 0; index < samples.length; index += 1) {
     const input = samples[index];
     if (input === undefined || !Number.isFinite(input)) {
@@ -86,19 +98,25 @@ function filter(samples: Float32Array, coeff: BiquadCoefficients): Float32Array 
     state2 = coeff.b2 * input - coeff.a2 * result;
     output[index] = result;
   }
+  state.state1 = state1;
+  state.state2 = state2;
   return output;
 }
 
-function filterStages(
+function filterStagesWithState(
   samples: Float32Array,
   coeff: BiquadCoefficients,
-  stages: number,
+  states: readonly BiquadStageState[],
 ): Float32Array {
   let output = samples;
-  for (let stage = 0; stage < stages; stage += 1) {
-    output = filter(output, coeff);
+  for (const state of states) {
+    output = filterWithState(output, coeff, state);
   }
   return output;
+}
+
+function createStageStates(stages: number): BiquadStageState[] {
+  return Array.from({ length: stages }, () => ({ state1: 0, state2: 0 }));
 }
 
 function validateIntensity(intensity: number): void {
@@ -131,12 +149,11 @@ export function resolveRadioBeepPreset(value: string | undefined): RadioBeepPres
   return preset;
 }
 
-export function applyRadioFilter(
-  samples: Float32Array,
+export function createStreamingRadioFilter(
   sampleRateHz: number,
   preset: RadioFilterPreset,
   intensity = 1,
-): Float32Array {
+): StreamingRadioFilter {
   validateIntensity(intensity);
   if (!Number.isInteger(sampleRateHz) || sampleRateHz <= 2 * FILTER_SETTINGS.light.highHz) {
     throw new RangeError("sample rate must be an integer above 6000 Hz");
@@ -146,37 +163,47 @@ export function applyRadioFilter(
     throw new RangeError(`unknown radio filter preset: ${preset}`);
   }
   if (intensity === 0) {
-    return samples.slice();
+    return { process: (samples) => samples.slice() };
   }
 
-  const highPassed = filterStages(
-    samples,
-    coefficients(settings.lowHz, sampleRateHz, true),
-    settings.stages,
-  );
-  const bandPassed = filterStages(
-    highPassed,
-    coefficients(settings.highHz, sampleRateHz, false),
-    settings.stages,
-  );
-  const output = new Float32Array(samples.length);
+  const highPassCoeff = coefficients(settings.lowHz, sampleRateHz, true);
+  const lowPassCoeff = coefficients(settings.highHz, sampleRateHz, false);
+  const highPassStates = createStageStates(settings.stages);
+  const lowPassStates = createStageStates(settings.stages);
   const saturationScale = Math.tanh(settings.saturationDrive);
-  for (let index = 0; index < samples.length; index += 1) {
-    const dry = samples[index];
-    const band = bandPassed[index];
-    if (dry === undefined || band === undefined) {
-      throw new Error("audio sample index is out of range");
-    }
-    const magnitude = Math.abs(band);
-    const compressed =
-      magnitude > settings.threshold
-        ? Math.sign(band) *
-          (settings.threshold + (magnitude - settings.threshold) / settings.ratio)
-        : band;
-    const saturated = Math.tanh(compressed * settings.saturationDrive) / saturationScale;
-    output[index] = dry * (1 - intensity) + saturated * intensity;
-  }
-  return output;
+
+  return {
+    process(samples: Float32Array): Float32Array {
+      const highPassed = filterStagesWithState(samples, highPassCoeff, highPassStates);
+      const bandPassed = filterStagesWithState(highPassed, lowPassCoeff, lowPassStates);
+      const output = new Float32Array(samples.length);
+      for (let index = 0; index < samples.length; index += 1) {
+        const dry = samples[index];
+        const band = bandPassed[index];
+        if (dry === undefined || band === undefined) {
+          throw new Error("audio sample index is out of range");
+        }
+        const magnitude = Math.abs(band);
+        const compressed =
+          magnitude > settings.threshold
+            ? Math.sign(band) *
+              (settings.threshold + (magnitude - settings.threshold) / settings.ratio)
+            : band;
+        const saturated = Math.tanh(compressed * settings.saturationDrive) / saturationScale;
+        output[index] = dry * (1 - intensity) + saturated * intensity;
+      }
+      return output;
+    },
+  };
+}
+
+export function applyRadioFilter(
+  samples: Float32Array,
+  sampleRateHz: number,
+  preset: RadioFilterPreset,
+  intensity = 1,
+): Float32Array {
+  return createStreamingRadioFilter(sampleRateHz, preset, intensity).process(samples);
 }
 
 export function createRadioBeep(

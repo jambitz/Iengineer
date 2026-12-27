@@ -1,8 +1,13 @@
-import { GoogleGenAI, Modality, type LiveConnectParameters } from "@google/genai";
-import type { GeneratedSpeech } from "./voice-generator";
+import {
+  GoogleGenAI,
+  Modality,
+  type LiveConnectParameters,
+  type LiveSendToolResponseParameters,
+} from "@google/genai";
 
 export interface LiveSessionHandle {
   sendRealtimeInput(params: { text: string }): void;
+  sendToolResponse?(params: LiveSendToolResponseParameters): void;
   close(): void;
 }
 
@@ -14,7 +19,9 @@ export interface LiveClipOptions {
   timeoutMs?: number;
 }
 
-export interface LiveClip extends GeneratedSpeech {
+export interface LiveClip {
+  audio: Float32Array;
+  sampling_rate: number;
   transcript: string;
 }
 
