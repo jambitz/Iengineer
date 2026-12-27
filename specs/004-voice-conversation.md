@@ -1,5 +1,13 @@
 # Spec 004: Conversational radio
 
+## Current direction (supersedes Kokoro, STT and TTS notes below)
+- Engineer: `gemini-3.8-live` with tools replaces STT, the text LLM and Kokoro. Text-only `ask` stays until that path works.
+- Spotter: local playback of clips pre-generated with `gemini-3.8-live`, voice `Kore` (the TTS free tier allows too few requests). No network while driving.
+- Phases: (1) spotter clips, (2) engineer on replay, (3) push-to-talk and wheel binding, (4) live session.
+- Phase 1: `pnpm voices [--limit n] [--only ids] [--delay-ms n]` writes `assets/voice-gemini/`. A clip is accepted only if its transcription matches the phrase. Verified clips are cached; quota errors stop the run and it resumes later. After approval by ear, copy the WAVs to `assets/voice/`; only then remove `kokoro-js` (`--provider kokoro` until then).
+- Direction claims (closing or pulling away) stay as regression evals.
+
+
 ## Goal
 Hold a button, ask the engineer, get a short, correct spoken answer while driving.
 

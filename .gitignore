@@ -6,3 +6,4 @@ dist/
 .env
 .env.*
 !.env.example
+assets/voice-gemini/
