@@ -18,6 +18,7 @@ const FIXED_PHRASES: VoicePhrase[] = [
   { id: "box", text: "Box" },
   { id: "last-lap", text: "Last lap" },
   { id: "laps-remaining", text: "Laps remaining" },
+  { id: "lap-remaining", text: "lap remaining" },
   { id: "gap-ahead", text: "Gap ahead" },
   { id: "gap-behind", text: "Gap behind" },
   { id: "catch-ahead", text: "Catch ahead" },
@@ -25,6 +26,7 @@ const FIXED_PHRASES: VoicePhrase[] = [
   { id: "battle-ahead", text: "Battle ahead" },
   { id: "battle-behind", text: "Battle behind" },
   { id: "fuel-low", text: "Fuel low" },
+  { id: "fuel", text: "Fuel" },
   { id: "about", text: "About" },
   { id: "seconds", text: "Seconds" },
   { id: "laps", text: "Laps" },
@@ -92,5 +94,18 @@ export function phraseIdsForNumber(value: number): string[] {
     `number-${hundreds}`,
     "number-hundred",
     ...(remainder === 0 ? [] : phraseIdsForNumber(remainder)),
+  ];
+}
+
+export function phraseIdsForNumberWithTenths(value: number): string[] {
+  if (!Number.isFinite(value) || value < 0 || value > 999.9) {
+    throw new RangeError("number must be between 0 and 999.9");
+  }
+  const tenths = Math.round(value * 10);
+  const whole = Math.floor(tenths / 10);
+  const fraction = tenths % 10;
+  return [
+    ...phraseIdsForNumber(whole),
+    ...(fraction === 0 ? [] : ["point", ...phraseIdsForNumber(fraction)]),
   ];
 }

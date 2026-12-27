@@ -238,6 +238,61 @@ describe("gaps", () => {
 });
 
 describe("pace and catch", () => {
+  it("reports a battle for adjacent same-class cars within one second", () => {
+    const state = run(
+      createEngine(),
+      simulate({
+        playerCarIdx: 1,
+        durationSeconds: 120,
+        stepSeconds: 0.25,
+        cars: [
+          { carIdx: 0, classId: 2708, startProgress: 0.04, speed: 0.02 },
+          { carIdx: 1, classId: 2708, startProgress: 0.02, speed: 0.02 },
+          { carIdx: 2, classId: 2708, startProgress: 0, speed: 0.02 },
+        ],
+      }),
+      RACE_SESSION,
+    );
+
+    expect(state.battleAhead).toMatchObject({ status: "ok", value: true });
+    expect(state.battleBehind).toMatchObject({ status: "ok", value: true });
+  });
+
+  it("reports false outside the battle gap and unknown when an adjacent gap is unavailable", () => {
+    const spreadOut = run(
+      createEngine(),
+      simulate({
+        playerCarIdx: 1,
+        durationSeconds: 120,
+        stepSeconds: 0.25,
+        cars: [
+          { carIdx: 0, classId: 2708, startProgress: 0.08, speed: 0.02 },
+          { carIdx: 1, classId: 2708, startProgress: 0.02, speed: 0.02 },
+          { carIdx: 2, classId: 2708, startProgress: 0, speed: 0.02 },
+        ],
+      }),
+      RACE_SESSION,
+    );
+    const alone = run(
+      createEngine(),
+      simulate({
+        playerCarIdx: 0,
+        durationSeconds: 2,
+        stepSeconds: 0.25,
+        cars: [{ carIdx: 0, classId: 2708, startProgress: 0, speed: 0.02 }],
+      }),
+      makeSession({
+        driverCarIdx: 0,
+        sessions: [{ sessionNum: 1, sessionType: "Race", sessionLaps: "50" }],
+        drivers: [{ carIdx: 0, name: "Player", classId: 2708 }],
+      }),
+    );
+
+    expect(spreadOut.battleAhead).toMatchObject({ status: "ok", value: false });
+    expect(alone.battleAhead.status).toBe("unknown");
+    expect(alone.battleBehind.status).toBe("unknown");
+  });
+
   it("gives 6 laps to catch for a 3.0 s gap closing at 0.5 s/lap", () => {
     const state = run(
       createEngine(),

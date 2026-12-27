@@ -6,7 +6,10 @@ import {
   fadeAudioClip,
   joinAudioClips,
 } from "../audio-assets";
-import { phraseIdsForNumber } from "../phrases";
+import {
+  phraseIdsForNumber,
+  phraseIdsForNumberWithTenths,
+} from "../phrases";
 
 describe("voice audio assets", () => {
   it("round-trips mono PCM WAV samples and sample rate", () => {
@@ -125,5 +128,15 @@ describe("voice audio assets", () => {
     expect(phraseIdsForNumber(42)).toEqual(["number-40", "number-2"]);
     expect(phraseIdsForNumber(205)).toEqual(["number-2", "number-hundred", "number-5"]);
     expect(() => phraseIdsForNumber(1000)).toThrow("between 0 and 999");
+  });
+
+  it("composes decimal number clips to tenths", () => {
+    expect(phraseIdsForNumberWithTenths(12.26)).toEqual([
+      "number-12",
+      "point",
+      "number-3",
+    ]);
+    expect(phraseIdsForNumberWithTenths(12)).toEqual(["number-12"]);
+    expect(() => phraseIdsForNumberWithTenths(1000)).toThrow("between 0 and 999.9");
   });
 });

@@ -23,11 +23,11 @@ Check the installed `@irsdk-node/types` definitions for `CarLeftRight` and `Glob
 | 2 | yellow, blue, white, checkered | once per flag activation |
 | 2 | mandatory repair, box | once per activation |
 | 3 | last lap, laps remaining | at the line; say "about" if estimated |
-| 4 | gap ahead/behind, catch estimate, fuel | after a lap or sector ends, spoken on the next straight |
-| 4 | battle ahead/behind | once when the engine reports `battle` |
+| 4 | gap ahead/behind, catch estimate, fuel | after each lap, spoken on the next straight |
+| 4 | battle ahead/behind | once when the engine reports an adjacent same-class battle (absolute gap <= 1.0 s) |
 | 4 | fuel low | once when fuel laps left < race laps remaining + 0.5 |
 
-Sector boundaries come from session info; confirm the field in the installed types. Gap frequency is configurable: `lap` (default) or `sector`, and only speak a sector update if the gap changed by 0.3 s or more.
+Phase 3 reports gaps per lap only; sector reporting is deferred. Engine values must be known before speaking. Prefix estimated or explicitly low-confidence values with "about"; never infer missing values. Report fractional gaps, catches, and fuel laps to the nearest tenth using number clips.
 
 `CarLeftRight` values map as follows: `CarLeft` (2), `CarRight` (3), both sides / three-wide (4), two cars left (5), and two cars right (6). Speak on transitions into these values, including the first observed side value. `Clear` (1) is debounced for 250 ms after a side call; `Off` (0) and null are unknown, not clear. For flags, a yellow activation is the combined active state of `Yellow`, `YellowWaving`, `Caution`, or `CautionWaving`, preventing duplicate yellow calls when those bits overlap. Blue, white, and checkered use their corresponding `GlobalFlags` bits. Null flags do not create an edge; reset activation tracking on session changes.
 
@@ -38,7 +38,7 @@ For a known `Race` session, suppress a blue activation while the player's lap is
 - Validate calls both when enqueued and before playback. The queue holds at most 32 calls; on overflow, discard the lowest-priority queued call. Priority 1 interrupts active lower-priority playback; priority 4 expires after 5 s.
 - Silent when off track in garage, on pit road (except repair) or disconnected.
 - Unknown engine values are never spoken. Low confidence is phrased as tentative.
-- "Straight" means low steering angle and high throttle for 1 s (configurable).
+- "Straight" means absolute steering angle <= 0.10 rad and throttle >= 0.80 continuously for 1 s. The spotter rules expose these thresholds as configuration.
 
 ## Audio
 - English. Phrases are listed in one file; `pnpm voices` generates them with `kokoro-js` and writes WAV clips to `assets/voice`. It uses the installed `KokoroTTS.from_pretrained(modelId, options)` and `generate(text, options)` API (`kokoro-js@1.2.1`), with the `q8` CPU model. The returned `RawAudio` supplies `audio` and `sampling_rate`. Model retrieval is generation-time only; playback must not load a model or use the network.
@@ -58,7 +58,8 @@ For a known `Race` session, suppress a blue activation while the player's lap is
 
 ## Acceptance criteria
 - [ ] Each row of the table has tests, including priority and interruption.
-- [ ] Every generated call log includes session time and the input transition that triggered it.
+- [ ] Every generated call log includes session time and the input transition or EngineState values that triggered it.
+- [ ] Phase-3 metrics are spoken only after a straight has held for 1 s; unknown values are never spoken.
 - [ ] A race-opening blue activation is suppressed and does not defer into a later lap; later blue activations are announced.
 - [ ] Clear logs report the side state that preceded clear.
 - [ ] Replaying a recording twice gives the same calls.
@@ -71,7 +72,7 @@ For a known `Race` session, suppress a blue activation while the player's lap is
 
 ## Decisions
 1. The iRacing spotter is not kept for damage details; disable it once this spotter is validated. Damage is not located by car part.
-2. Gap updates are given when a lap or sector ends.
+2. Gap updates are given once per completed lap; sector reporting is deferred.
 3. TTS is Kokoro via kokoro-js.
 4. Use `audify`/RtAudio for playback. `speaker` is the alternative if Windows compatibility or measured latency is unacceptable.
 

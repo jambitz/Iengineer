@@ -99,6 +99,10 @@ export interface EngineState {
   order: Estimate<OrderEntry[]>;
   gapAhead: Estimate<GapResult>;
   gapBehind: Estimate<GapResult>;
+  /** Whether the adjacent same-class car ahead is within one second. */
+  battleAhead: Estimate<boolean>;
+  /** Whether the adjacent same-class car behind is within one second. */
+  battleBehind: Estimate<boolean>;
   /** The player's closing rate relative to the car ahead. */
   closingRateSecondsPerLap: Estimate<number>;
   /** Laps for the player to catch the car ahead. */
@@ -174,6 +178,7 @@ const DEFAULTS = {
 const MAX_HISTORY_SAMPLES = 2000;
 /** A bigger step than this means the lap counter and the fraction disagree. */
 const PROGRESS_WRAP_THRESHOLD = 0.5;
+const BATTLE_GAP_THRESHOLD_SECONDS = 1;
 
 function ok<T>(value: T, sampleCount: number): Ok<T> {
   return { status: "ok", value, sampleCount };
@@ -608,6 +613,12 @@ export function createEngine(config: EngineConfig = {}): Engine {
 
       const gapAhead = rivalGap(true);
       const gapBehind = rivalGap(false);
+      const battleForGap = (gap: Estimate<GapResult>): Estimate<boolean> =>
+        gap.status === "ok"
+          ? ok(Math.abs(gap.value.gapSeconds) <= BATTLE_GAP_THRESHOLD_SECONDS, gap.sampleCount)
+          : unknown(gap.reason);
+      const battleAhead = battleForGap(gapAhead);
+      const battleBehind = battleForGap(gapBehind);
 
       // --- Pace ---
       const paceOf = (state: CarState | undefined): number | undefined => {
@@ -877,6 +888,8 @@ export function createEngine(config: EngineConfig = {}): Engine {
             : unknown("order needs a race and a known class"),
         gapAhead,
         gapBehind,
+        battleAhead,
+        battleBehind,
         closingRateSecondsPerLap: closingRate,
         lapsToCatch,
         closingRateBehindSecondsPerLap: behindCatch.closingRate,

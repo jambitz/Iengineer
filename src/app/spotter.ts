@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import type { SessionInfo } from "../contracts";
+import { createEngine } from "../engine";
 import { LiveSource, ReplaySource } from "../telemetry";
 import {
   AudifyAudioOutput,
@@ -56,6 +57,7 @@ async function main(): Promise<void> {
       ? new LiveSource()
       : new ReplaySource({ path: resolve(replay.path), speed: replay.speed });
   const rules = new SpotterRules();
+  const engine = createEngine();
   let output: AudifyAudioOutput | undefined;
   let queue: RadioQueue<SpotterValidationState> | undefined;
   let latestValidationState: SpotterValidationState | undefined;
@@ -122,10 +124,13 @@ async function main(): Promise<void> {
     const sessionType = sessionInfo?.sessions?.find(
       (session) => session.sessionNum === frame.sessionNum,
     )?.sessionType;
+    const engineState =
+      sessionInfo === undefined ? engine.update(frame) : engine.update(frame, sessionInfo);
     const events = rules.update(
       frame,
       playAudio ? performance.now() : undefined,
       sessionType,
+      engineState,
     );
     latestValidationState = rules.validationState;
     for (const event of events) {

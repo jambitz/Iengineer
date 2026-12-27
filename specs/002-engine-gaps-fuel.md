@@ -4,7 +4,7 @@
 Turn frames into trustworthy numbers that the spotter and the engineer can report.
 
 ## Scope
-In: gap to the car ahead and behind, clean-lap pace, laps to catch or be caught, fuel per lap and laps of fuel left, pace-drop warning, fastest lap of each session, estimated laps remaining.
+In: gap to the car ahead and behind, battle state with adjacent cars, clean-lap pace, laps to catch or be caught, fuel per lap and laps of fuel left, pace-drop warning, fastest lap of each session, estimated laps remaining.
 Out: side-by-side spotting, flags announcements, tire wear modelling, pit strategy, LLM, voice.
 
 ## Before implementing
@@ -26,6 +26,8 @@ Every value is `{ status: "ok", value, sampleCount }` or `{ status: "unknown", r
 - Behind: now minus the time the player was at the rival's current progress.
 - Ahead: now minus the time the rival was at the player's current progress.
 - A difference of one lap or more is reported as `lapsApart` as well.
+
+**Battle**: `battleAhead` and `battleBehind` are known booleans derived from the corresponding adjacent same-class gap when that gap is known. A battle is active at an absolute gap of 1.0 s or less; unknown gaps remain unknown.
 
 **Clean lap**: complete, not the opening lap (lap 0), no pit road, no off-track, no caution, no reset or tow, and at most 107% of the median of that car's previous clean laps. Player incidents exclude the lap if the data is available. With no previous clean laps, the speed filter has no baseline and the otherwise-valid lap is accepted. A lap's clean decision is fixed when it completes; later laps do not reclassify it.
 
@@ -51,6 +53,7 @@ First lap and race start; rival in pits or gone from the world; rival overtakes 
 - [ ] Synthetic test: constant speeds give gaps within 0.05 s of the exact value.
 - [ ] Synthetic test: 3.0 s gap and 0.5 s/lap closing gives 6 laps.
 - [ ] Synthetic test: 2.5 L/lap and 25 L gives 10.0 laps.
+- [ ] Synthetic test: adjacent same-class gaps at or below 1.0 s report battle; wider or unknown gaps do not.
 - [ ] Timed race with the white/checkered overtime timer reset never reports the reset duration as multiple race laps.
 - [ ] When clean leader pace is unavailable, timed laps remaining uses the leader's last completed non-opening lap at low confidence; an opening-lap time alone is insufficient.
 - [ ] Opening lap is excluded; pace and catch remain unknown before 3 clean laps and confidence is low at 3-4, normal at 5.

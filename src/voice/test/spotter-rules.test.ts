@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Frame } from "../../contracts";
+import type { EngineState, Estimate } from "../../engine";
 import {
   SESSION_FLAGS_BLUE,
   SESSION_FLAGS_CAUTION,
@@ -7,6 +8,7 @@ import {
   SESSION_FLAGS_WHITE,
   SESSION_FLAGS_YELLOW,
   SESSION_FLAGS_YELLOW_WAVING,
+  TRACK_LOCATION_ON_TRACK,
 } from "../../contracts/sdk";
 import { formatSpotterCall, SpotterRules } from "../spotter-rules";
 
@@ -40,6 +42,76 @@ function frameWithLap(
 ): Frame {
   const value = frame(overrides);
   return { ...value, player: { ...value.player, lap } };
+}
+
+function unknownEstimate<T>(): Estimate<T> {
+  return { status: "unknown", reason: "not available in this test" };
+}
+
+function knownEstimate<T>(value: T, sampleCount = 1): Estimate<T> {
+  return { status: "ok", value, sampleCount };
+}
+
+function straightFrame(sessionTimeSeconds: number, overrides: Partial<Frame> = {}): Frame {
+  const value = frame({
+    ...overrides,
+    sessionTimeSeconds,
+    playerCarIdx: 0,
+    cars: [
+      {
+        lap: 1,
+        lapDistPct: 0,
+        position: 1,
+        onPitRoad: false,
+        trackSurface: TRACK_LOCATION_ON_TRACK,
+      },
+    ],
+  });
+  return {
+    ...value,
+    player: {
+      ...value.player,
+      throttle: 1,
+      steeringAngleRad: 0,
+    },
+  };
+}
+
+function engineState(overrides: Partial<EngineState> = {}): EngineState {
+  return {
+    progress: unknownEstimate(),
+    order: unknownEstimate(),
+    gapAhead: unknownEstimate(),
+    gapBehind: unknownEstimate(),
+    battleAhead: unknownEstimate(),
+    battleBehind: unknownEstimate(),
+    closingRateSecondsPerLap: unknownEstimate(),
+    lapsToCatch: unknownEstimate(),
+    closingRateBehindSecondsPerLap: unknownEstimate(),
+    lapsToCatchBehind: unknownEstimate(),
+    paceSecondsPerLap: unknownEstimate(),
+    paceConfidence: null,
+    paceDrop: unknownEstimate(),
+    fastestLap: unknownEstimate(),
+    lapsRemaining: unknownEstimate(),
+    lapsRemainingInputs: {
+      sessionNum: 1,
+      sessionType: "Race",
+      sessionLaps: "50",
+      sessionTime: null,
+      sessionTimeSeconds: 0,
+      sessionLapsRemainEx: null,
+      sessionTimeRemainSeconds: null,
+      sessionFlags: 0,
+      leaderPaceSecondsPerLap: null,
+      leaderCurrentLap: null,
+      leaderLastLapTimeSeconds: null,
+    },
+    fuelPerLap: unknownEstimate(),
+    lapsOfFuel: unknownEstimate(),
+    completedLap: null,
+    ...overrides,
+  };
 }
 
 describe("SpotterRules", () => {
@@ -273,5 +345,272 @@ describe("SpotterRules", () => {
     expect(formatSpotterCall(first[0]!)).toContain("session=1 time=10.000s");
     expect(formatSpotterCall(first[0]!)).toContain("input=CarLeftRight 1->2");
     expect(formatSpotterCall(first[1]!)).toContain("input=SessionFlags");
+  });
+
+  it("holds lap estimates until a straight and phrases low confidence tentatively", () => {
+    const rules = new SpotterRules();
+    const noBattle = {
+      battleAhead: knownEstimate(false),
+      battleBehind: knownEstimate(false),
+      lapsRemaining: knownEstimate({ laps: 3, estimated: false }),
+      lapsOfFuel: knownEstimate(8),
+    };
+    rules.update(straightFrame(0), 0, "Race", engineState(noBattle));
+
+    const lapState = engineState({
+      ...noBattle,
+      completedLap: {
+        lap: 2,
+        lapTimeSeconds: 100,
+        countedAsClean: true,
+        reasons: [],
+      },
+      lapsRemaining: knownEstimate({
+        laps: 3,
+        estimated: true,
+        confidence: "low",
+      }),
+      gapAhead: knownEstimate({ gapSeconds: 1.26, lapsApart: 0 }, 3),
+      lapsToCatch: knownEstimate({
+        closing: true,
+        laps: 2.34,
+        beforeFinish: true,
+        confidence: "low",
+      }, 2),
+      lapsOfFuel: knownEstimate(5.54, 2),
+    });
+    expect(rules.update(straightFrame(0.5), 500, "Race", lapState)).toEqual([]);
+
+    const events = rules.update(
+      straightFrame(1),
+      1000,
+      "Race",
+      engineState({ ...lapState, completedLap: null }),
+    );
+
+    expect(events.map((event) => event.trigger)).toMatchObject([
+      { input: "EngineState", event: "laps-remaining" },
+      { input: "EngineState", event: "lap-update" },
+    ]);
+    expect(events[0]?.call.phraseIds).toEqual([
+      "about",
+      "number-3",
+      "laps-remaining",
+    ]);
+    expect(events[1]?.call.phraseIds).toEqual([
+      "gap-ahead",
+      "number-1",
+      "point",
+      "number-3",
+      "seconds",
+      "catch-ahead",
+      "about",
+      "number-2",
+      "point",
+      "number-3",
+      "laps",
+      "fuel",
+      "about",
+      "number-5",
+      "point",
+      "number-5",
+      "laps",
+    ]);
+    expect(events[1]?.sessionTimeSeconds).toBe(0.5);
+    expect(formatSpotterCall(events[1]!)).toContain("input=EngineState event=lap-update");
+    expect(formatSpotterCall(events[1]!)).toContain(
+      '"gapAhead":{"status":"ok","value":{"gapSeconds":1.26',
+    );
+    rules.update(
+      straightFrame(1.1),
+      1100,
+      "Race",
+      engineState({
+        ...noBattle,
+        lapsRemaining: knownEstimate({ laps: 2, estimated: false }),
+      }),
+    );
+    expect(events[0]?.call.isStillValid(rules.validationState)).toBe(false);
+  });
+
+  it("announces battle and fuel-low activations once, then rearms when they clear", () => {
+    const rules = new SpotterRules();
+    const initialState = engineState({
+      battleAhead: knownEstimate(false),
+      battleBehind: knownEstimate(false),
+      lapsRemaining: knownEstimate({ laps: 3, estimated: false }),
+      lapsOfFuel: knownEstimate(8),
+    });
+    rules.update(straightFrame(0), 0, "Race", initialState);
+
+    const activeState = engineState({
+      battleAhead: knownEstimate(true, 3),
+      battleBehind: knownEstimate(false),
+      gapAhead: knownEstimate({ gapSeconds: 0.8, lapsApart: 0 }, 3),
+      lapsRemaining: knownEstimate({ laps: 3, estimated: false }),
+      lapsOfFuel: knownEstimate(3.4, 2),
+    });
+    const first = rules.update(straightFrame(1), 1000, "Race", activeState);
+    const repeated = rules.update(straightFrame(1.25), 1250, "Race", activeState);
+
+    expect(first.map((event) => event.trigger)).toMatchObject([
+      { input: "EngineState", event: "battle", direction: "ahead" },
+      { input: "EngineState", event: "fuel-low" },
+    ]);
+    expect(first[0]?.call.phraseIds).toEqual(["battle-ahead"]);
+    expect(first[1]?.call.phraseIds).toEqual([
+      "fuel-low",
+      "about",
+      "number-3",
+      "point",
+      "number-4",
+      "laps",
+    ]);
+    expect(first[0]?.call.priority).toBe(4);
+    expect(first[0]?.call.isStillValid(rules.validationState)).toBe(true);
+    expect(repeated).toEqual([]);
+
+    const cleared = engineState({
+      battleAhead: knownEstimate(false),
+      battleBehind: knownEstimate(false),
+      lapsRemaining: knownEstimate({ laps: 3, estimated: false }),
+      lapsOfFuel: knownEstimate(4),
+    });
+    expect(rules.update(straightFrame(1.5), 1500, "Race", cleared)).toEqual([]);
+    const reactivated = rules.update(straightFrame(1.75), 1750, "Race", activeState);
+
+    expect(reactivated.map((event) => event.trigger)).toMatchObject([
+      { input: "EngineState", event: "battle", direction: "ahead" },
+      { input: "EngineState", event: "fuel-low" },
+    ]);
+  });
+
+  it("waits for a full straight interval and remains silent for unknown metrics", () => {
+    const rules = new SpotterRules();
+    const initialState = engineState({
+      battleAhead: knownEstimate(false),
+      battleBehind: knownEstimate(false),
+    });
+    rules.update(straightFrame(0), 0, "Race", initialState);
+    const activeState = engineState({
+      battleAhead: knownEstimate(true),
+      battleBehind: knownEstimate(false),
+    });
+    const offStraightFrame = straightFrame(0.5);
+    expect(
+      rules.update(
+        {
+          ...offStraightFrame,
+          player: {
+            ...offStraightFrame.player,
+            throttle: 0,
+            steeringAngleRad: 0.3,
+          },
+        },
+        500,
+        "Race",
+        activeState,
+      ),
+    ).toEqual([]);
+    const pitLaneFrame = straightFrame(0.6);
+    expect(
+      rules.update(
+        {
+          ...pitLaneFrame,
+          cars: [{ ...pitLaneFrame.cars[0]!, onPitRoad: true }],
+        },
+        600,
+        "Race",
+        activeState,
+      ),
+    ).toEqual([]);
+    expect(rules.update(straightFrame(0.75), 750, "Race", activeState)).toEqual([]);
+    expect(rules.update(straightFrame(1.74), 1740, "Race", activeState)).toEqual([]);
+    const battle = rules.update(straightFrame(1.75), 1750, "Race", activeState);
+    expect(battle.map((event) => event.call.phraseIds)).toEqual([["battle-ahead"]]);
+
+    const unknownRules = new SpotterRules();
+    const unknownLap = engineState({
+      completedLap: {
+        lap: 1,
+        lapTimeSeconds: null,
+        countedAsClean: null,
+        reasons: ["time unavailable"],
+      },
+    });
+    unknownRules.update(straightFrame(0), 0, "Race", engineState());
+    expect(unknownRules.update(straightFrame(1), 1000, "Race", unknownLap)).toEqual([]);
+  });
+
+  it("invalidates queued engine calls after the car leaves a straight", () => {
+    const rules = new SpotterRules();
+    rules.update(
+      straightFrame(0),
+      0,
+      "Race",
+      engineState({
+        battleAhead: knownEstimate(false),
+        battleBehind: knownEstimate(false),
+      }),
+    );
+    const events = rules.update(
+      straightFrame(1),
+      1000,
+      "Race",
+      engineState({
+        battleAhead: knownEstimate(true),
+        battleBehind: knownEstimate(false),
+      }),
+    );
+    const offStraightFrame = straightFrame(1.1);
+    rules.update(
+      {
+        ...offStraightFrame,
+        player: {
+          ...offStraightFrame.player,
+          steeringAngleRad: 0.2,
+        },
+      },
+      1100,
+      "Race",
+      engineState({
+        battleAhead: knownEstimate(true),
+        battleBehind: knownEstimate(false),
+      }),
+    );
+
+    expect(events).toHaveLength(1);
+    expect(events[0]?.call.isStillValid(rules.validationState)).toBe(false);
+  });
+
+  it("uses the last-lap call for an exact one-lap remainder", () => {
+    const rules = new SpotterRules();
+    rules.update(
+      straightFrame(0),
+      0,
+      "Race",
+      engineState({ battleAhead: knownEstimate(false), battleBehind: knownEstimate(false) }),
+    );
+    const events = rules.update(
+      straightFrame(1),
+      1000,
+      "Race",
+      engineState({
+        completedLap: {
+          lap: 4,
+          lapTimeSeconds: 100,
+          countedAsClean: true,
+          reasons: [],
+        },
+        lapsRemaining: knownEstimate({ laps: 1, estimated: false }),
+        battleAhead: knownEstimate(false),
+        battleBehind: knownEstimate(false),
+      }),
+    );
+
+    expect(events.map((event) => event.call.phraseIds)).toEqual([["last-lap"]]);
+    expect(formatSpotterCall(events[0]!)).toContain(
+      '"lapsRemaining":{"status":"ok","value":{"laps":1,"estimated":false}',
+    );
   });
 });
