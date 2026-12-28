@@ -28,7 +28,7 @@ if (!(Number.isInteger(delayMs) && delayMs >= 0)) throw new Error("--delay-ms mu
 
 const connect = createLiveConnect(apiKey);
 const model = process.env.IENGINEER_LIVE_MODEL?.trim() || "gemini-3.8-live";
-const voiceName = process.env.IENGINEER_VOICE?.trim() || "Kore";
+const voiceName = process.env.IENGINEER_VOICE?.trim() || "Fenrir";
 // Staged apart from assets/voice so the current clips survive until approved.
 const directory = resolve("assets", "voice-gemini");
 const only = values.only?.split(",").map((id) => id.trim());

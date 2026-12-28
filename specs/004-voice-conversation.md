@@ -181,6 +181,41 @@ Verified against the installed `@google/genai` types (`v1beta` endpoint):
 - [ ] Phase 3b (Windows): `pnpm bind-ptt` binds a real wheel button and triggers PTT while iRacing has focus.
 - [ ] `pnpm typecheck`, `pnpm lint`, and `pnpm test` pass without calling the real API.
 
+## Phase 4 implementation: live session (spotter + engineer)
+Integrates the `gemini-3.8-live` PTT engineer into `pnpm spotter` behind an opt-in `--engineer` flag, sharing one telemetry loop and one persistent `AudifyAudioOutput` stream.
+
+### CLI & opt-in behavior
+- Command: `pnpm spotter --engineer` (live) or `pnpm spotter --replay <file> --audio --engineer` (real-time replay).
+- Without `--engineer`, `pnpm spotter` performs zero network calls and opens no microphone (unchanged behavior).
+- `--engineer` with `--replay` requires `--audio`.
+
+### Shared radio arbitration (`SharedRadioArbiter`)
+- Spotter calls (`RadioQueue`, priorities 1–4) and engineer streaming answers (`LiveEngineerSession` + `StreamingRadioProcessor`) share a single persistent `AudifyAudioOutput` stream and never overlap playback.
+- Spotter **priority 1** (side calls: car left/right, three wide, two cars left/right, clear) and **priority 2** (flags, mandatory repair/box) immediately interrupt an active engineer response: abort the engineer's `AbortSignal`, clear queued audio (`clearOutputQueue()`), call `interruptActiveTurn()`, and never replay the interrupted answer.
+- Spotter **priority 3 and 4** (laps remaining, gaps, catch, fuel, battle) wait until the active engineer response finishes before playing.
+- A new PTT press while the engineer is speaking interrupts and replaces the engineer response cleanly (same rule as Phase 3).
+
+### Live telemetry tools (`createLiveRaceTools`)
+- Wraps `createRaceTools` behind a snapshot getter `() => ({ state, dataAgeMs }) | undefined`.
+- Every tool call executed during a race reads the latest `EngineState` and computes fresh `dataAgeMs = Math.max(0, Math.round(now() - lastFrameAtMs))`.
+- Before the first telemetry frame arrives, tools return `{ status: "unknown", reason: "no telemetry received yet" }`.
+
+### Fault tolerance (spotter never stops)
+- Missing `GEMINI_API_KEY`, network failure, Live connect/turn error, or timeout: warn and report `"Radio problem."` once, and keep the spotter running normally.
+- Missing microphone device at startup: warn and keep the spotter running normally.
+- Connect the Live session without blocking the 60 Hz telemetry/spotter loop.
+
+### Testing & Phase 4 acceptance criteria
+- Unit tests (fake audio, fake Live session, no network):
+  - P1 and P2 spotter calls immediately interrupt an active engineer answer without replaying it.
+  - P3 and P4 spotter calls wait for an active engineer answer to finish and never overlap on the output stream.
+  - `createLiveRaceTools` returns unknown before telemetry arrives and reflects updated `EngineState` + `dataAgeMs` on subsequent calls.
+  - `parseSpotterOptions` supports `--engineer` and rejects `--engineer` with log-only `--replay`.
+- [ ] `pnpm spotter --engineer` runs spotter and PTT engineer together on one shared audio stream without affecting spotter latency when the network fails.
+- [ ] P1 and P2 spotter calls interrupt a streaming engineer answer immediately without replaying.
+- [ ] Tool calls during a session return fresh live `EngineState` values and `dataAgeMs`.
+- [ ] `pnpm typecheck`, `pnpm lint`, and `pnpm test` pass without calling the real API.
+
 ## Latency
 Log: button release, transcript, first token, first audio. Target p95 under 2 s to first audio; report each stage. Voice processing must not block telemetry (worker if needed). Measure FPS impact.
 

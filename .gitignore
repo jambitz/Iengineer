@@ -7,3 +7,4 @@ dist/
 .env.*
 !.env.example
 assets/voice-gemini/
+ptt.local.json

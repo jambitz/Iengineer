@@ -17,11 +17,14 @@
     "engine": "tsx src/app/engineer.ts",
     "ask": "tsx src/app/ask.ts",
     "ask-live": "tsx src/app/ask-live.ts",
+    "ptt-live": "tsx src/app/ptt-live.ts",
+    "bind-ptt": "tsx src/voice/cli/bind-ptt.ts",
     "voices": "tsx src/voice/cli/voices.ts",
     "radio-test": "tsx src/voice/cli/radio-test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",
+    "@kmamal/sdl": "^0.11.13",
     "audify": "1.10.1",
     "zod": "^3.24.1"
   },

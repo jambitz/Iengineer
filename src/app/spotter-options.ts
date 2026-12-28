@@ -8,6 +8,7 @@ export interface SpotterReplayOptions {
 
 export interface SpotterOptions {
   replay: SpotterReplayOptions | undefined;
+  engineer: boolean;
 }
 
 export function parseSpotterOptions(args: readonly string[]): SpotterOptions {
@@ -16,11 +17,13 @@ export function parseSpotterOptions(args: readonly string[]): SpotterOptions {
     options: {
       replay: { type: "string" },
       audio: { type: "boolean" },
+      engineer: { type: "boolean" },
     },
     strict: true,
   });
   const replayPath = values.replay;
   const audio = values.audio ?? false;
+  const engineer = values.engineer ?? false;
 
   if (replayPath !== undefined && replayPath.trim() === "") {
     throw new RangeError("--replay requires a recording path");
@@ -28,8 +31,11 @@ export function parseSpotterOptions(args: readonly string[]): SpotterOptions {
   if (audio && replayPath === undefined) {
     throw new RangeError("--audio requires --replay <file>");
   }
+  if (engineer && replayPath !== undefined && !audio) {
+    throw new RangeError("--engineer with --replay requires --audio");
+  }
   if (replayPath === undefined) {
-    return { replay: undefined };
+    return { replay: undefined, engineer };
   }
 
   return {
@@ -38,5 +44,6 @@ export function parseSpotterOptions(args: readonly string[]): SpotterOptions {
       audio,
       speed: audio ? 1 : "max",
     },
+    engineer,
   };
 }

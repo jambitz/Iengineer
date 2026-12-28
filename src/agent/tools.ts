@@ -188,6 +188,58 @@ export function createRaceTools(
   return toolSpecs;
 }
 
+export interface LiveRaceSnapshot {
+  state: EngineState;
+  dataAgeMs: number;
+}
+
+const UNKNOWN_TELEMETRY_RESPONSE = {
+  status: "unknown",
+  reason: "no telemetry received yet",
+} as const;
+
+export function createLiveRaceTools(
+  getSnapshot: () => LiveRaceSnapshot | undefined,
+): RaceTool[] {
+  const placeholderState = {
+    gapAhead: { status: "unknown", reason: "placeholder" },
+    gapBehind: { status: "unknown", reason: "placeholder" },
+    paceSecondsPerLap: { status: "unknown", reason: "placeholder" },
+    paceConfidence: "low",
+    closingRateSecondsPerLap: { status: "unknown", reason: "placeholder" },
+    lapsToCatch: { status: "unknown", reason: "placeholder" },
+    closingRateBehindSecondsPerLap: { status: "unknown", reason: "placeholder" },
+    lapsToCatchBehind: { status: "unknown", reason: "placeholder" },
+    fuelPerLap: { status: "unknown", reason: "placeholder" },
+    lapsOfFuel: { status: "unknown", reason: "placeholder" },
+    lapsRemaining: { status: "unknown", reason: "placeholder" },
+    order: { status: "unknown", reason: "placeholder" },
+    fastestLap: { status: "unknown", reason: "placeholder" },
+  } as EngineState;
+
+  return createRaceTools(placeholderState, 0).map((template) => ({
+    name: template.name,
+    description: template.description,
+    inputSchema: template.inputSchema,
+    parametersJsonSchema: template.parametersJsonSchema,
+    outputSchema: template.outputSchema,
+    execute(input: unknown): unknown {
+      emptyToolInputSchema.parse(input);
+      const snapshot = getSnapshot();
+      if (snapshot === undefined) {
+        return UNKNOWN_TELEMETRY_RESPONSE;
+      }
+      const liveTool = createRaceTools(snapshot.state, snapshot.dataAgeMs).find(
+        (tool) => tool.name === template.name,
+      );
+      if (liveTool === undefined) {
+        return { status: "unknown", reason: `unknown tool: ${template.name}` };
+      }
+      return liveTool.execute(input);
+    },
+  }));
+}
+
 function catchMetric<T>(
   estimate: Estimate<T>,
   units: string,

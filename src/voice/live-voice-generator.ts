@@ -2,11 +2,12 @@ import {
   GoogleGenAI,
   Modality,
   type LiveConnectParameters,
+  type LiveSendRealtimeInputParameters,
   type LiveSendToolResponseParameters,
 } from "@google/genai";
 
 export interface LiveSessionHandle {
-  sendRealtimeInput(params: { text: string }): void;
+  sendRealtimeInput(params: LiveSendRealtimeInputParameters): void;
   sendToolResponse?(params: LiveSendToolResponseParameters): void;
   close(): void;
 }
@@ -27,7 +28,7 @@ export interface LiveClip {
 
 const SYSTEM_INSTRUCTION = [
   "You record clips for a motorsport spotter radio.",
-  "Say exactly the words the user sends, once, in English.",
+  "Say exactly the words the user sends, once, in English with japanese accent using english japanese common errors",
   "Add nothing, answer nothing and do not acknowledge.",
   "Deliver them firm, quick and clear.",
 ].join(" ");

@@ -4,7 +4,9 @@ import {
   type FunctionDeclaration,
   type FunctionResponse,
   type LiveConnectParameters,
+  type LiveSendRealtimeInputParameters,
   type LiveSendToolResponseParameters,
+  type LiveServerMessage,
 } from "@google/genai";
 import { ENGINEER_SYSTEM_INSTRUCTION } from "./prompt";
 import type { RaceTool } from "./tools";
@@ -24,7 +26,7 @@ export class LiveEngineerTimeoutError extends LiveEngineerError {
 }
 
 export interface LiveEngineerSessionHandle {
-  sendRealtimeInput(params: { text: string }): void;
+  sendRealtimeInput(params: LiveSendRealtimeInputParameters): void;
   sendToolResponse?(params: LiveSendToolResponseParameters): void;
   close(): void;
 }
@@ -41,6 +43,9 @@ export interface LiveAudioChunk {
 export type LiveEngineerTimingStage =
   | "session-connected"
   | "question-sent"
+  | "activity-start-sent"
+  | "activity-end-sent"
+  | "input-transcript"
   | "tool-call-start"
   | "tool-call-end"
   | "first-audio-chunk"
@@ -374,4 +379,339 @@ export async function runLiveQuestion(
     interrupted,
     toolRounds,
   };
+}
+
+export interface LiveEngineerSessionOptions {
+  connect: LiveEngineerConnect;
+  model: string;
+  voiceName: string;
+  tools: readonly RaceTool[];
+  systemInstruction?: string;
+  timeoutMs?: number;
+  maxToolRounds?: number;
+  now?: () => number;
+  onAudioChunk?: (chunk: LiveAudioChunk) => void;
+  onInterrupted?: () => void;
+  onTiming?: (event: LiveEngineerTimingEvent) => void;
+}
+
+export interface LiveEngineerTurnResult {
+  inputTranscript: string;
+  transcript: string;
+  interrupted: boolean;
+  toolRounds: number;
+}
+
+interface ActiveLiveTurn {
+  turnId: string;
+  inputTranscript: string;
+  transcript: string;
+  toolRounds: number;
+  awaitingPostToolResponse: boolean;
+  firstAudioRecorded: boolean;
+  cancelledToolIds: Set<string>;
+  timer: NodeJS.Timeout | undefined;
+  settled: boolean;
+  resolve: (result: LiveEngineerTurnResult) => void;
+  reject: (error: Error) => void;
+}
+
+/**
+ * Persistent Gemini Live WebSocket session for push-to-talk turns.
+ * Reuses one connection across turns and reconnects after goAway or close.
+ */
+export class LiveEngineerSession {
+  private readonly timeoutMs: number;
+  private readonly maxToolRounds: number;
+  private readonly now: () => number;
+  private readonly toolsByName: ReadonlyMap<string, RaceTool>;
+  private readonly functionDeclarations: FunctionDeclaration[];
+  private session: LiveEngineerSessionHandle | undefined;
+  private needsReconnect = false;
+  private activeTurn: ActiveLiveTurn | undefined;
+  private closed = false;
+  private currentTurnId = "live-idle";
+
+  constructor(private readonly options: LiveEngineerSessionOptions) {
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxToolRounds = options.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
+    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs <= 0) {
+      throw new RangeError("timeoutMs must be a positive integer");
+    }
+    if (!Number.isSafeInteger(this.maxToolRounds) || this.maxToolRounds < 0) {
+      throw new RangeError("maxToolRounds must be a nonnegative integer");
+    }
+    this.now = options.now ?? (() => performance.now());
+    this.toolsByName = new Map(options.tools.map((tool) => [tool.name, tool]));
+    this.functionDeclarations = buildLiveTools(options.tools);
+  }
+
+  async connect(): Promise<void> {
+    if (this.closed) {
+      throw new LiveEngineerError("Live engineer session is closed");
+    }
+    if (this.session !== undefined && !this.needsReconnect) {
+      return;
+    }
+    if (this.session !== undefined) {
+      const stale = this.session;
+      this.session = undefined;
+      stale.close();
+    }
+    this.needsReconnect = false;
+    this.session = await this.options.connect({
+      model: this.options.model,
+      config: {
+        responseModalities: [Modality.AUDIO],
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
+        realtimeInputConfig: {
+          automaticActivityDetection: { disabled: true },
+        },
+        systemInstruction: this.options.systemInstruction ?? ENGINEER_SYSTEM_INSTRUCTION,
+        speechConfig: {
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: this.options.voiceName } },
+        },
+        ...(this.functionDeclarations.length === 0
+          ? {}
+          : { tools: [{ functionDeclarations: this.functionDeclarations }] }),
+      },
+      callbacks: {
+        onmessage: (message) => this.handleMessage(message),
+        onerror: (event) => {
+          this.needsReconnect = true;
+          this.failActiveTurn(new LiveEngineerError(`Live engineer error: ${event.message}`));
+        },
+        onclose: (event) => {
+          this.session = undefined;
+          this.needsReconnect = true;
+          if (!this.closed) {
+            this.failActiveTurn(
+              new LiveEngineerError(
+                `Live engineer closed early (${event.code}): ${event.reason}`,
+              ),
+            );
+          }
+        },
+      },
+    });
+    this.emitTiming(this.currentTurnId, "session-connected");
+  }
+
+  async startActivity(turnId: string): Promise<void> {
+    if (this.activeTurn !== undefined && !this.activeTurn.settled) {
+      this.interruptActiveTurn();
+    }
+    this.currentTurnId = turnId;
+    await this.connect();
+    const session = this.session;
+    if (session === undefined) {
+      throw new LiveEngineerError("Live engineer session failed to connect");
+    }
+    this.activeTurn = {
+      turnId,
+      inputTranscript: "",
+      transcript: "",
+      toolRounds: 0,
+      awaitingPostToolResponse: false,
+      firstAudioRecorded: false,
+      cancelledToolIds: new Set(),
+      timer: undefined,
+      settled: false,
+      resolve: () => undefined,
+      reject: () => undefined,
+    };
+    session.sendRealtimeInput({ activityStart: {} });
+    this.emitTiming(turnId, "activity-start-sent");
+  }
+
+  sendAudioChunk(pcm16Mono16k: Buffer): void {
+    const turn = this.activeTurn;
+    if (turn === undefined || turn.settled || pcm16Mono16k.length === 0) return;
+    if (this.session === undefined) {
+      throw new LiveEngineerError("Live engineer session is not connected");
+    }
+    this.session.sendRealtimeInput({
+      audio: {
+        data: pcm16Mono16k.toString("base64"),
+        mimeType: "audio/pcm;rate=16000",
+      },
+    });
+  }
+
+  endActivity(): Promise<LiveEngineerTurnResult> {
+    const turn = this.activeTurn;
+    if (turn === undefined || turn.settled) {
+      return Promise.resolve({
+        inputTranscript: "",
+        transcript: "",
+        interrupted: false,
+        toolRounds: 0,
+      });
+    }
+    const session = this.session;
+    if (session === undefined) {
+      const error = new LiveEngineerError("Live engineer session disconnected before release");
+      this.failActiveTurn(error);
+      return Promise.reject(error);
+    }
+    return new Promise<LiveEngineerTurnResult>((resolve, reject) => {
+      turn.resolve = resolve;
+      turn.reject = reject;
+      turn.timer = setTimeout(() => {
+        this.failActiveTurn(
+          new LiveEngineerTimeoutError(`Live engineer timed out after ${this.timeoutMs} ms`),
+        );
+      }, this.timeoutMs);
+      session.sendRealtimeInput({ activityEnd: {} });
+      this.emitTiming(turn.turnId, "activity-end-sent");
+    });
+  }
+
+  interruptActiveTurn(): void {
+    const turn = this.activeTurn;
+    if (turn === undefined || turn.settled) return;
+    turn.settled = true;
+    clearTimeout(turn.timer);
+    this.activeTurn = undefined;
+    this.options.onInterrupted?.();
+    turn.resolve({
+      inputTranscript: turn.inputTranscript.trim(),
+      transcript: turn.transcript.trim(),
+      interrupted: true,
+      toolRounds: turn.toolRounds,
+    });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.activeTurn !== undefined && !this.activeTurn.settled) {
+      this.interruptActiveTurn();
+    }
+    const session = this.session;
+    this.session = undefined;
+    session?.close();
+  }
+
+  private handleMessage(message: LiveServerMessage): void {
+    if (message.goAway !== undefined) {
+      this.needsReconnect = true;
+    }
+    const turn = this.activeTurn;
+    if (turn === undefined || turn.settled) return;
+
+    const cancelledIds = message.toolCallCancellation?.ids;
+    if (cancelledIds !== undefined) {
+      for (const id of cancelledIds) {
+        turn.cancelledToolIds.add(id);
+      }
+    }
+
+    const functionCalls = message.toolCall?.functionCalls;
+    if (functionCalls !== undefined && functionCalls.length > 0) {
+      const activeCalls = functionCalls.filter(
+        (call) => call.id === undefined || !turn.cancelledToolIds.has(call.id),
+      );
+      if (activeCalls.length > 0) {
+        turn.toolRounds += 1;
+        if (turn.toolRounds > this.maxToolRounds) {
+          this.failActiveTurn(
+            new LiveEngineerError(
+              `Live engineer exceeded maximum tool rounds (${this.maxToolRounds})`,
+            ),
+          );
+          return;
+        }
+        const functionResponses: FunctionResponse[] = [];
+        for (const call of activeCalls) {
+          const toolName = call.name ?? "unknown";
+          this.emitTiming(turn.turnId, "tool-call-start", toolName);
+          functionResponses.push(executeToolCall(call, this.toolsByName));
+          this.emitTiming(turn.turnId, "tool-call-end", toolName);
+        }
+        if (typeof this.session?.sendToolResponse !== "function") {
+          this.failActiveTurn(
+            new LiveEngineerError("Live session does not support sendToolResponse"),
+          );
+          return;
+        }
+        this.session.sendToolResponse({ functionResponses });
+        turn.awaitingPostToolResponse = true;
+      }
+    }
+
+    const content = message.serverContent;
+    if (content?.interrupted === true) {
+      this.options.onInterrupted?.();
+    }
+    if (content?.inputTranscription?.text !== undefined) {
+      if (content.inputTranscription.text.length > 0 && turn.inputTranscript.length === 0) {
+        this.emitTiming(turn.turnId, "input-transcript");
+      }
+      turn.inputTranscript += content.inputTranscription.text;
+    }
+    for (const part of content?.modelTurn?.parts ?? []) {
+      if (turn.settled) return;
+      const data = part.inlineData?.data;
+      if (data === undefined) continue;
+      try {
+        const chunk = decodePcmChunk(data, part.inlineData?.mimeType);
+        if (chunk.samples.length === 0) continue;
+        turn.awaitingPostToolResponse = false;
+        if (!turn.firstAudioRecorded) {
+          turn.firstAudioRecorded = true;
+          this.emitTiming(turn.turnId, "first-audio-chunk");
+        }
+        this.options.onAudioChunk?.(chunk);
+      } catch (error: unknown) {
+        this.failActiveTurn(
+          error instanceof LiveEngineerError
+            ? error
+            : new LiveEngineerError(String(error), { cause: error }),
+        );
+        return;
+      }
+    }
+    if (content?.outputTranscription?.text !== undefined) {
+      if (content.outputTranscription.text.length > 0) {
+        turn.awaitingPostToolResponse = false;
+      }
+      turn.transcript += content.outputTranscription.text;
+    }
+    if (content?.turnComplete === true && !turn.awaitingPostToolResponse) {
+      turn.settled = true;
+      clearTimeout(turn.timer);
+      this.activeTurn = undefined;
+      this.emitTiming(turn.turnId, "turn-complete");
+      turn.resolve({
+        inputTranscript: turn.inputTranscript.trim(),
+        transcript: turn.transcript.trim(),
+        interrupted: false,
+        toolRounds: turn.toolRounds,
+      });
+    }
+  }
+
+  private failActiveTurn(error: Error): void {
+    const turn = this.activeTurn;
+    if (turn === undefined || turn.settled) return;
+    turn.settled = true;
+    clearTimeout(turn.timer);
+    this.activeTurn = undefined;
+    turn.reject(error);
+  }
+
+  private emitTiming(
+    turnId: string,
+    stage: LiveEngineerTimingStage,
+    toolName?: string,
+  ): void {
+    this.options.onTiming?.({
+      turnId,
+      stage,
+      timestampMs: this.now(),
+      ...(toolName === undefined ? {} : { toolName }),
+    });
+  }
 }

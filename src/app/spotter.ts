@@ -13,13 +13,19 @@ import {
 } from "../voice/audio-device-config";
 import { RadioQueue } from "../voice/radio-queue";
 import { resolveRadioBeepPreset } from "../voice/radio-filter";
+import { SharedRadioArbiter } from "../voice/shared-radio-arbiter";
 import {
   formatSpotterCall,
   SpotterRules,
   type SpotterValidationState,
 } from "../voice/spotter-rules";
 import { loadVoiceAssets } from "../voice/voice-assets";
+import {
+  startLiveEngineerBridge,
+  type LiveEngineerBridge,
+} from "./live-engineer-bridge";
 import { parseSpotterOptions } from "./spotter-options";
+import type { EngineState } from "../engine";
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -49,7 +55,7 @@ function selectAudioDevice(audio: RtAudioPort): {
 }
 
 async function main(): Promise<void> {
-  const { replay } = parseSpotterOptions(process.argv.slice(2));
+  const { replay, engineer } = parseSpotterOptions(process.argv.slice(2));
   const replaying = replay !== undefined;
   const playAudio = replay === undefined || replay.audio;
   const source =
@@ -60,7 +66,11 @@ async function main(): Promise<void> {
   const engine = createEngine();
   let output: AudifyAudioOutput | undefined;
   let queue: RadioQueue<SpotterValidationState> | undefined;
+  let arbiter: SharedRadioArbiter<SpotterValidationState> | undefined;
+  let engineerBridge: LiveEngineerBridge | undefined;
   let latestValidationState: SpotterValidationState | undefined;
+  let latestEngineState: EngineState | undefined;
+  let latestFrameAtMs: number | undefined;
   let sessionInfo: SessionInfo | undefined;
   let stopRequested = false;
   let resolveStopRequest: (() => void) | undefined;
@@ -101,6 +111,23 @@ async function main(): Promise<void> {
       { audio },
     );
     queue = new RadioQueue(output, clips);
+    arbiter = new SharedRadioArbiter({ interruptThreshold: 2 });
+    if (engineer) {
+      engineerBridge = startLiveEngineerBridge({
+        output,
+        outputFormat,
+        beepPreset,
+        intensity,
+        arbiter,
+        getSnapshot: () =>
+          latestEngineState === undefined || latestFrameAtMs === undefined
+            ? undefined
+            : {
+                state: latestEngineState,
+                dataAgeMs: Math.max(0, Math.round(performance.now() - latestFrameAtMs)),
+              },
+      });
+    }
     console.error(
       `[spotter] ${replaying ? "replay" : "live"} audio output: ${selectedDevice.name}`,
     );
@@ -126,9 +153,11 @@ async function main(): Promise<void> {
     )?.sessionType;
     const engineState =
       sessionInfo === undefined ? engine.update(frame) : engine.update(frame, sessionInfo);
+    latestEngineState = engineState;
+    latestFrameAtMs = performance.now();
     const events = rules.update(
       frame,
-      playAudio ? performance.now() : undefined,
+      playAudio ? latestFrameAtMs : undefined,
       sessionType,
       engineState,
     );
@@ -140,6 +169,7 @@ async function main(): Promise<void> {
         continue;
       }
       if (queue !== undefined) {
+        arbiter?.notifySpotterCall(event.call);
         pumpRequested = true;
         requestPump();
       }
@@ -153,11 +183,18 @@ async function main(): Promise<void> {
     pumpPromise = (async () => {
       while (pumpRequested && !stopRequested) {
         pumpRequested = false;
-        while (
-          latestValidationState !== undefined &&
-          (await queue?.playNext(latestValidationState))
-        ) {
-          // Continue draining calls in priority order.
+        const drain = async (): Promise<void> => {
+          while (
+            latestValidationState !== undefined &&
+            (await queue?.playNext(latestValidationState))
+          ) {
+            // Continue draining calls in priority order.
+          }
+        };
+        if (arbiter !== undefined) {
+          await arbiter.runWhenIdle(drain);
+        } else {
+          await drain();
         }
       }
     })()
@@ -209,6 +246,7 @@ async function main(): Promise<void> {
     stopRequested = true;
     process.off("SIGINT", requestStop);
     process.off("SIGTERM", requestStop);
+    engineerBridge?.close();
     await output?.close();
   }
 }
