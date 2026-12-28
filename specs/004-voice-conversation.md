@@ -118,7 +118,7 @@ Verified against the installed `@google/genai` types (`v1beta` endpoint):
 ## Phase 3 implementation: push-to-talk and wheel binding
 Adds voice input over a persistent `gemini-3.8-live` session using `audify` for microphone capture, behind a `PttInput` interface. Split into two steps so mic + Live PTT can be verified before adding a wheel dependency:
 - **Phase 3a (no new dependencies)**: `audify` mic capture, persistent Live session with manual activity signals, `PttInput` + keyboard dev fallback, running over a replay snapshot.
-- **Phase 3b (Windows wheel binding, dependency approved separately)**: `@kmamal/sdl` adapter implementing `PttInput` plus `pnpm bind-ptt` storing local config (not committed).
+- **Phase 3b (Windows wheel binding, dependency approved separately)**: `node-hid` adapter implementing `PttInput` (SDL was dropped: its DirectInput exclusive access removed the sim's force feedback) plus `pnpm bind-ptt` storing local config (not committed).
 
 ### Microphone capture (`audify` / `RtAudio`)
 - Capture mono Int16 PCM through a single `RtAudio` input stream (`openStream(null, inputParams, RTAUDIO_SINT16, sampleRateHz, frameSize, streamName, inputCallback, null, 0)`).

@@ -1,148 +1,114 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   captureButtonBinding,
-  createSdlPttInput,
+  createHidPttInput,
   loadPttBinding,
   savePttBinding,
-  type SdlJoystickDevice,
-  type SdlJoystickInstance,
-  type SdlJoystickPort,
+  type HidDevice,
+  type HidPort,
+  type PttBinding,
 } from "../ptt-binding";
 
-function createFakeDevice(
-  device: SdlJoystickDevice,
-  initialButtons: boolean[] = [],
-) {
-  const downHandlers = new Set<(event: { button: number }) => void>();
-  const upHandlers = new Set<(event: { button: number }) => void>();
+const info = { path: "p1", name: "R3 Racing Wheel", vendorId: 0x346e, productId: 5 };
+const binding: PttBinding = {
+  deviceName: info.name,
+  vendorId: info.vendorId,
+  productId: info.productId,
+  reportId: 1,
+  byteIndex: 3,
+  bitMask: 4,
+};
+/** report id, axis byte, button bytes */
+const report = (axis: number, buttons = 0, more = 0) => Buffer.from([1, axis, more, buttons]);
+
+function fakePort() {
+  let emit: (data: Buffer) => void = () => undefined;
   const close = vi.fn();
-  const instance: SdlJoystickInstance = {
-    device,
-    buttons: initialButtons,
-    closed: false,
-    on(event, handler) {
-      if (event === "buttonDown") downHandlers.add(handler);
-      if (event === "buttonUp") upHandlers.add(handler);
-      return instance;
-    },
-    off(event, handler) {
-      if (event === "buttonDown") downHandlers.delete(handler);
-      if (event === "buttonUp") upHandlers.delete(handler);
-      return instance;
+  const device: HidDevice = {
+    on(event: string, listener: (value: never) => void) {
+      if (event === "data") emit = listener as (data: Buffer) => void;
     },
     close,
   };
-  return {
-    instance,
-    close,
-    emitDown: (button: number) => {
-      for (const handler of downHandlers) handler({ button });
-    },
-    emitUp: (button: number) => {
-      for (const handler of upHandlers) handler({ button });
-    },
-  };
+  const port: HidPort = { devices: () => [info], open: () => device };
+  return { port, close, send: (data: Buffer) => emit(data) };
 }
 
-describe("ptt-binding config", () => {
-  let directory: string | undefined;
-
-  afterEach(async () => {
-    if (directory !== undefined) {
-      await rm(directory, { recursive: true, force: true });
-      directory = undefined;
-    }
-  });
-
-  it("saves and reloads a wheel button binding", async () => {
-    directory = await mkdtemp(join(tmpdir(), "iengineer-ptt-"));
-    const configPath = join(directory, "ptt.local.json");
-    const binding = {
-      deviceName: "Moza R9",
-      deviceGuid: "03000000abcd1234",
-      buttonIndex: 7,
-    };
-
-    await savePttBinding(configPath, binding);
-    expect(await loadPttBinding(configPath)).toEqual(binding);
-    expect(await loadPttBinding(join(directory, "missing.json"))).toBeUndefined();
-  });
-});
-
 describe("captureButtonBinding", () => {
-  it("ignores buttons already held at start and captures the first newly pressed button", async () => {
-    const devA = createFakeDevice(
-      { id: 1, name: "Moza R9", guid: "guid-a" },
-      [true, false, false],
-    );
-    const port: SdlJoystickPort = {
-      devices: [devA.instance.device],
-      openDevice: () => devA.instance,
-    };
+  afterEach(() => vi.useRealTimers());
 
-    const bindingPromise = captureButtonBinding(port, 2000);
-    // Button 0 was already held at start — must be ignored.
-    devA.emitDown(0);
-    // Button 2 is newly pressed — must win.
-    devA.emitDown(2);
+  it("ignores moving axes and binds a button pressed twice", async () => {
+    vi.useFakeTimers();
+    const wheel = fakePort();
+    const result = captureButtonBinding(wheel.port, { settleMs: 100 });
+    wheel.send(report(10));
+    wheel.send(report(200));
+    await vi.advanceTimersByTimeAsync(100);
+    for (const axis of [1, 0, 1, 0]) wheel.send(report(axis));
+    wheel.send(report(0, 4));
+    wheel.send(report(0, 0));
+    wheel.send(report(0, 4));
+    wheel.send(report(0, 0));
+    await expect(result).resolves.toEqual(binding);
+    expect(wheel.close).toHaveBeenCalled();
+  });
 
-    const binding = await bindingPromise;
-    expect(binding).toEqual({
-      deviceName: "Moza R9",
-      deviceGuid: "guid-a",
-      buttonIndex: 2,
-    });
-    expect(devA.close).toHaveBeenCalledTimes(1);
+  it("times out and closes the device when nothing is pressed", async () => {
+    vi.useFakeTimers();
+    const wheel = fakePort();
+    const result = expect(
+      captureButtonBinding(wheel.port, { settleMs: 10, timeoutMs: 10 }),
+    ).rejects.toThrow("Timed out");
+    await vi.advanceTimersByTimeAsync(20);
+    await result;
+    expect(wheel.close).toHaveBeenCalled();
   });
 });
 
-describe("createSdlPttInput", () => {
-  it("emits press and release only for the bound button and ignores other buttons", () => {
-    const dev = createFakeDevice({ id: 2, name: "Fanatec CSL", guid: "guid-fanatec" });
-    const port: SdlJoystickPort = {
-      devices: [dev.instance.device],
-      openDevice: () => dev.instance,
-    };
-    const onPress = vi.fn();
-    const onRelease = vi.fn();
-
-    const ptt = createSdlPttInput(
-      { deviceName: "Fanatec CSL", deviceGuid: "guid-fanatec", buttonIndex: 5 },
-      port,
-    );
-    expect(ptt).toBeDefined();
-    ptt!.onPress(onPress);
-    ptt!.onRelease(onRelease);
-
-    dev.emitDown(3);
-    dev.emitUp(3);
-    expect(onPress).not.toHaveBeenCalled();
-    expect(onRelease).not.toHaveBeenCalled();
-
-    dev.emitDown(5);
-    dev.emitUp(5);
-    expect(onPress).toHaveBeenCalledTimes(1);
-    expect(onRelease).toHaveBeenCalledTimes(1);
-
-    ptt!.close();
-    expect(dev.close).toHaveBeenCalledTimes(1);
+describe("createHidPttInput", () => {
+  it("emits one press and one release for a held button", () => {
+    const wheel = fakePort();
+    const input = createHidPttInput(binding, wheel.port)!;
+    const press = vi.fn();
+    const release = vi.fn();
+    input.onPress(press);
+    input.onRelease(release);
+    for (const buttons of [0, 4, 4, 6, 0, 0]) wheel.send(report(9, buttons));
+    wheel.send(Buffer.from([2, 0, 0, 4]));
+    expect(press).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    input.close();
+    expect(wheel.close).toHaveBeenCalled();
   });
 
-  it("returns undefined when the bound device is not connected", () => {
-    const port: SdlJoystickPort = {
-      devices: [{ id: 1, name: "Other Wheel", guid: "other-guid" }],
-      openDevice: () => {
-        throw new Error("should not open unrelated device");
-      },
-    };
-    expect(
-      createSdlPttInput(
-        { deviceName: "Missing Wheel", deviceGuid: "missing-guid", buttonIndex: 1 },
-        port,
-      ),
-    ).toBeUndefined();
+  it("returns undefined when the wheel is not connected", () => {
+    const port: HidPort = { devices: () => [], open: () => fakePort().port.open(info) };
+    expect(createHidPttInput(binding, port)).toBeUndefined();
+  });
+});
+
+describe("binding file", () => {
+  let directory: string;
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "iengineer-ptt-"));
+  });
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  it("saves and reloads a binding", async () => {
+    const path = join(directory, "ptt.local.json");
+    expect(await loadPttBinding(path)).toBeUndefined();
+    await savePttBinding(path, binding);
+    expect(await loadPttBinding(path)).toEqual(binding);
+  });
+
+  it("asks to bind again when the file has the old SDL format", async () => {
+    const path = join(directory, "ptt.local.json");
+    await writeFile(path, JSON.stringify({ deviceName: "R3", buttonIndex: 2 }));
+    await expect(loadPttBinding(path)).rejects.toThrow("pnpm bind-ptt");
   });
 });
