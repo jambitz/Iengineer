@@ -18,11 +18,11 @@ import {
 } from "../contracts/sdk";
 import { ClearCallDebouncer, type SidePresence } from "./clear-debouncer";
 import type { Call, CallPriority } from "./priority-queue";
-import { phraseIdsForNumberWithTenths } from "./phrases";
+import { phraseIdsForLapTime, phraseIdsForNumber, phraseIdsForNumberWithTenths } from "./phrases";
 
 type FlagName = "yellow" | "blue" | "white" | "checkered";
 type GenerationKey = "side" | FlagName;
-type EngineEventName = "last-lap" | "laps-remaining" | "lap-update" | "battle" | "fuel-low";
+type EngineEventName = "last-lap" | "laps-remaining" | "lap-update" | "battle" | "fuel-low" | "incident" | "lap-report";
 type EngineDirection = "ahead" | "behind";
 
 type SpotterEngineValues = Pick<
@@ -114,6 +114,9 @@ interface PendingEngineCall {
 const DEFAULT_STRAIGHT_STEERING_THRESHOLD_RAD = 0.1;
 const DEFAULT_STRAIGHT_THROTTLE_THRESHOLD = 0.8;
 const DEFAULT_STRAIGHT_DURATION_MS = 1000;
+/** The sim publishes the last lap time slightly after the line. */
+const LAP_REPORT_DELAY_MS = 3000;
+const FINAL_LAPS_ANNOUNCED = 4;
 
 const SIDE_CALLS: Partial<Record<number, SideCall>> = {
   [CAR_LEFT_RIGHT_LEFT]: { phraseId: "car-left", meaning: "CarLeft" },
@@ -276,6 +279,32 @@ function lapMetricPhraseIds(
   return phraseIds;
 }
 
+/** Practice and qualifying: own lap time, and in qualifying the standing. */
+function lapReportPhraseIds(state: EngineState): string[] {
+  if (state.field.status !== "ok") return [];
+  const drivers = state.field.value;
+  const player = drivers.find((driver) => driver.isPlayer);
+  if (player === undefined || player.lastLapSeconds === null) return [];
+  const personalBest =
+    player.bestLapSeconds !== null && player.lastLapSeconds <= player.bestLapSeconds + 0.0005;
+  const phraseIds = [
+    personalBest ? "personal-best" : "lap-time",
+    ...phraseIdsForLapTime(player.lastLapSeconds),
+  ];
+  if (state.sessionKind !== "qualifying" || player.classPosition === null) return phraseIds;
+  phraseIds.push("position", ...phraseIdsForNumber(player.classPosition));
+  // Pole is only unambiguous with a single class on track.
+  const leaders = drivers.filter((driver) => driver.classPosition === 1);
+  const pole = leaders.length === 1 ? leaders[0]!.bestLapSeconds : null;
+  if (pole !== null && player.bestLapSeconds !== null && player.classPosition > 1) {
+    const gap = player.bestLapSeconds - pole;
+    if (gap >= 0 && gap <= 999.9) {
+      phraseIds.push(...phraseIdsForNumberWithTenths(gap), "seconds", "to-pole");
+    }
+  }
+  return phraseIds;
+}
+
 export class SpotterRules {
   private readonly straightSteeringThresholdRad: number;
   private readonly straightThrottleThreshold: number;
@@ -300,7 +329,11 @@ export class SpotterRules {
   private previousBattleBehind: boolean | undefined;
   private previousFuelLow: boolean | undefined;
   private lastCompletedLap: number | undefined;
-  private lastLapsRemaining: LapsRemainingValue | undefined;
+  private readonly announcedLapsRemaining = new Set<number>();
+  private sawFirstHalf = false;
+  private halfwayAnnounced = false;
+  private previousIncidents: number | undefined;
+  private lapReportDueMs: number | undefined;
 
   constructor(config: SpotterRulesConfig = {}) {
     this.straightSteeringThresholdRad =
@@ -454,6 +487,7 @@ export class SpotterRules {
       engineState ?? null,
       this.straightReady,
     );
+    this.observeIncidents(frame, createdAtMs, engineState);
     if (engineState !== undefined) {
       this.updateEngineCalls(frame, createdAtMs, engineState);
     }
@@ -533,8 +567,12 @@ export class SpotterRules {
     const completedLap = state.completedLap;
     if (completedLap !== null && completedLap.lap !== this.lastCompletedLap) {
       this.lastCompletedLap = completedLap.lap;
-      this.updateLapsRemaining(frame, createdAtMs, state, values);
       this.pendingEngineCalls.delete("lap-update");
+      if (state.sessionKind === "practice" || state.sessionKind === "qualifying") {
+        this.lapReportDueMs = createdAtMs + LAP_REPORT_DELAY_MS;
+      } else {
+        this.updateLapsRemaining(frame, createdAtMs, completedLap.lap, state, values);
+      }
       const phraseIds = lapMetricPhraseIds(state, fuelLowActivated);
       if (phraseIds.length > 0) {
         this.stageEngineCall(
@@ -548,6 +586,38 @@ export class SpotterRules {
         );
       }
     }
+
+    if (this.lapReportDueMs !== undefined && createdAtMs >= this.lapReportDueMs) {
+      this.lapReportDueMs = undefined;
+      this.stageEngineCall(
+        "lap-report",
+        "lap-report",
+        4,
+        lapReportPhraseIds(state),
+        frame,
+        createdAtMs,
+        values,
+      );
+    }
+  }
+
+  private observeIncidents(frame: Frame, createdAtMs: number, state?: EngineState): void {
+    const incidents = frame.player.incidents;
+    if (incidents === null || incidents === undefined) return;
+    const previous = this.previousIncidents;
+    this.previousIncidents = incidents;
+    if (previous === undefined || incidents <= previous || incidents > 999 || state === undefined) {
+      return;
+    }
+    this.stageEngineCall(
+      "incident",
+      "incident",
+      3,
+      ["incident-points", ...phraseIdsForNumber(incidents)],
+      frame,
+      createdAtMs,
+      snapshotEngineValues(state),
+    );
   }
 
   private observeBattle(
@@ -587,35 +657,38 @@ export class SpotterRules {
     }
   }
 
+  /** Spoken at half distance and with 4, 3, 2 and 1 laps to go, once each. */
   private updateLapsRemaining(
     frame: Frame,
     createdAtMs: number,
+    completedLaps: number,
     state: EngineState,
     values: SpotterEngineValues,
   ): void {
-    if (state.lapsRemaining.status !== "ok") {
-      this.pendingEngineCalls.delete("laps-remaining");
-      return;
-    }
+    this.pendingEngineCalls.delete("laps-remaining");
+    if (state.lapsRemaining.status !== "ok") return;
     const remaining = state.lapsRemaining.value;
-    const changed = !sameLapsRemaining(this.lastLapsRemaining, remaining);
-    this.lastLapsRemaining = remaining;
-    if (!changed && !this.pendingEngineCalls.has("laps-remaining")) {
-      return;
-    }
+    const halfway =
+      !this.halfwayAnnounced &&
+      this.sawFirstHalf &&
+      completedLaps >= remaining.laps &&
+      remaining.laps > FINAL_LAPS_ANNOUNCED;
+    if (completedLaps < remaining.laps) this.sawFirstHalf = true;
+    const final =
+      remaining.laps <= FINAL_LAPS_ANNOUNCED && !this.announcedLapsRemaining.has(remaining.laps);
+    if (!halfway && !final) return;
 
     const phraseIds = phraseIdsForLapsRemaining(remaining);
-    if (phraseIds.length === 0) {
-      this.pendingEngineCalls.delete("laps-remaining");
-      return;
-    }
+    if (phraseIds.length === 0) return;
+    if (halfway) this.halfwayAnnounced = true;
+    else this.announcedLapsRemaining.add(remaining.laps);
     this.stageEngineCall(
       "laps-remaining",
       remaining.laps === 1 && !remaining.estimated && remaining.confidence !== "low"
         ? "last-lap"
         : "laps-remaining",
       3,
-      phraseIds,
+      halfway ? ["halfway", ...phraseIds] : phraseIds,
       frame,
       createdAtMs,
       values,
@@ -699,6 +772,9 @@ export class SpotterRules {
               : state.engineState?.battleBehind;
           return current?.status === "ok" && current.value;
         }
+        if (pending.event === "incident") {
+          return state.frame.player.incidents === pending.frame.player.incidents;
+        }
         return pending.event !== "fuel-low" || isFuelLow(state.engineState) === true;
       },
     };
@@ -724,7 +800,11 @@ export class SpotterRules {
     this.previousBattleBehind = undefined;
     this.previousFuelLow = undefined;
     this.lastCompletedLap = undefined;
-    this.lastLapsRemaining = undefined;
+    this.announcedLapsRemaining.clear();
+    this.sawFirstHalf = false;
+    this.halfwayAnnounced = false;
+    this.previousIncidents = undefined;
+    this.lapReportDueMs = undefined;
   }
 
   reset(): void {

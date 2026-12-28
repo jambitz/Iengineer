@@ -32,6 +32,12 @@ const FIXED_PHRASES: VoicePhrase[] = [
   { id: "laps", text: "Laps" },
   { id: "liters", text: "Liters" },
   { id: "point", text: "Point" },
+  { id: "halfway", text: "Halfway" },
+  { id: "incident-points", text: "Incident points" },
+  { id: "lap-time", text: "Lap time" },
+  { id: "personal-best", text: "Personal best" },
+  { id: "position", text: "Position" },
+  { id: "to-pole", text: "To pole" },
 ];
 
 const NUMBER_WORDS = [
@@ -107,5 +113,22 @@ export function phraseIdsForNumberWithTenths(value: number): string[] {
   return [
     ...phraseIdsForNumber(whole),
     ...(fraction === 0 ? [] : ["point", ...phraseIdsForNumber(fraction)]),
+  ];
+}
+
+/** `92.4` -> "one thirty two point four"; under a minute, seconds only. */
+export function phraseIdsForLapTime(seconds: number): string[] {
+  if (!Number.isFinite(seconds) || seconds <= 0 || seconds >= 3600) {
+    throw new RangeError("lap time must be between 0 and 3600 seconds");
+  }
+  const tenths = Math.round(seconds * 10);
+  const minutes = Math.floor(tenths / 600);
+  const whole = Math.floor((tenths % 600) / 10);
+  return [
+    ...(minutes === 0 ? [] : phraseIdsForNumber(minutes)),
+    ...(minutes > 0 && whole < 10 ? ["number-0"] : []),
+    ...phraseIdsForNumber(whole),
+    "point",
+    ...phraseIdsForNumber(tenths % 10),
   ];
 }

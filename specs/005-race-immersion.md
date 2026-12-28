@@ -6,7 +6,7 @@ Code detects events and computes values. The voice only reports them. Unknown is
 ## Phase 1: driver data for the engineer (implemented)
 `get_field` for any driver by number or name; lap times as m:ss.s; own incidents; session-aware answers. Names are sent only with `IENGINEER_SEND_DRIVER_NAMES=true`.
 
-## Phase 2: spotter calls (local clips)
+## Phase 2: spotter calls (local clips, implemented except the incident limit)
 - Laps remaining at half distance, then 4, 3, 2 and 1. Once each.
 - Each new incident with the running total; warn near the incident limit (record `IncidentLimit`).
 - Lap times over 60 s spoken with minutes.
