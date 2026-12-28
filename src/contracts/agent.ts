@@ -28,13 +28,22 @@ export const getPaceResultSchema = z.object({
   paceSecondsPerLap: engineMetricResultSchema,
 });
 
+/** Direction is spelled out so the model never reads it from a sign. */
+export const trendSchema = z.enum([
+  "you_are_catching",
+  "car_ahead_pulling_away",
+  "car_behind_catching_you",
+  "you_are_pulling_away",
+  "stable",
+]);
+
 export const getCatchEstimateResultSchema = z.object({
   ahead: z.object({
-    closingRateSecondsPerLap: engineMetricResultSchema,
+    trend: engineMetricResultSchema,
     lapsToCatch: engineMetricResultSchema,
   }),
   behind: z.object({
-    closingRateSecondsPerLap: engineMetricResultSchema,
+    trend: engineMetricResultSchema,
     lapsToCatch: engineMetricResultSchema,
   }),
 });
@@ -47,6 +56,25 @@ export const getFuelResultSchema = z.object({
 export const getRaceStatusResultSchema = z.object({
   lapsRemaining: engineMetricResultSchema,
   position: engineMetricResultSchema,
+  fastestLap: engineMetricResultSchema,
+});
+
+const snapshotSideSchema = z.object({
+  gap: engineMetricResultSchema,
+  battle: engineMetricResultSchema,
+  trend: engineMetricResultSchema,
+  lapsToCatch: engineMetricResultSchema,
+});
+
+export const getRaceSnapshotResultSchema = z.object({
+  position: engineMetricResultSchema,
+  lapsRemaining: engineMetricResultSchema,
+  carAhead: snapshotSideSchema,
+  carBehind: snapshotSideSchema,
+  pace: engineMetricResultSchema,
+  paceDrop: engineMetricResultSchema,
+  fuelPerLap: engineMetricResultSchema,
+  lapsOfFuel: engineMetricResultSchema,
   fastestLap: engineMetricResultSchema,
 });
 

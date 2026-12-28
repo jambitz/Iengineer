@@ -5,8 +5,8 @@ import { createLiveRaceTools } from "../tools";
 describe("createLiveRaceTools", () => {
   it("returns unknown before any telemetry frame arrives", () => {
     const tools = createLiveRaceTools(() => undefined);
-    const gaps = tools.find((tool) => tool.name === "get_gaps")!;
-    expect(gaps.execute({})).toEqual({
+    const snapshot = tools.find((tool) => tool.name === "get_race_snapshot")!;
+    expect(snapshot.execute({})).toEqual({
       status: "unknown",
       reason: "no telemetry received yet",
     });
@@ -30,13 +30,13 @@ describe("createLiveRaceTools", () => {
     });
     let ageMs = 25;
     const tools = createLiveRaceTools(() => ({ state, dataAgeMs: ageMs }));
-    const fuel = tools.find((tool) => tool.name === "get_fuel")!;
+    const snapshot = tools.find((tool) => tool.name === "get_race_snapshot")!;
 
-    const first = fuel.execute({}) as { lapsOfFuel: { dataAgeMs: number } };
+    const first = snapshot.execute({}) as { lapsOfFuel: { dataAgeMs: number } };
     expect(first.lapsOfFuel.dataAgeMs).toBe(25);
 
     ageMs = 140;
-    const second = fuel.execute({}) as { lapsOfFuel: { dataAgeMs: number } };
+    const second = snapshot.execute({}) as { lapsOfFuel: { dataAgeMs: number } };
     expect(second.lapsOfFuel.dataAgeMs).toBe(140);
   });
 });

@@ -7,7 +7,7 @@ import {
   type LiveEngineerTimingEvent,
 } from "../agent/live-engineer";
 import { readReplaySnapshot } from "../agent/replay-snapshot";
-import { createRaceTools } from "../agent/tools";
+import { createSnapshotTools } from "../agent/tools";
 import type { AudioClip } from "../voice/audio-assets";
 import {
   getAudioOutputFormat,
@@ -173,7 +173,7 @@ async function main(): Promise<void> {
     atSeconds: options.atSeconds!,
     ...(options.sessionNum === undefined ? {} : { sessionNum: options.sessionNum }),
   });
-  const tools = createRaceTools(snapshot.engineState, snapshot.snapshotAgeMs);
+  const tools = createSnapshotTools(snapshot.engineState, snapshot.snapshotAgeMs);
   const output = new AudifyAudioOutput(
     { ...outputFormat, deviceId: selectedOutput.deviceId },
     { audio },

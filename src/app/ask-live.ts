@@ -7,7 +7,7 @@ import {
   type LiveEngineerTimingEvent,
 } from "../agent/live-engineer";
 import { readReplaySnapshot } from "../agent/replay-snapshot";
-import { createRaceTools } from "../agent/tools";
+import { createSnapshotTools } from "../agent/tools";
 import type { AudioClip } from "../voice/audio-assets";
 import {
   getAudioOutputFormat,
@@ -137,7 +137,7 @@ async function main(): Promise<void> {
   const model = process.env.IENGINEER_LIVE_MODEL?.trim() || DEFAULT_MODEL;
   const voiceName = process.env.IENGINEER_VOICE?.trim() || DEFAULT_VOICE;
   const timeoutMs = readTimeoutMs(process.env.IENGINEER_LLM_TIMEOUT_MS);
-  const tools = createRaceTools(snapshot.engineState, snapshot.snapshotAgeMs);
+  const tools = createSnapshotTools(snapshot.engineState, snapshot.snapshotAgeMs);
   const connect = createLiveConnect(apiKey);
   const turnId = `ask-live-${Date.now()}`;
   const abortController = new AbortController();

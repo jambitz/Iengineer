@@ -129,7 +129,7 @@ describe("createRaceTools", () => {
     expect(JSON.stringify(result)).not.toContain("Private Driver");
     expect(result).toMatchObject({
       behind: {
-        closingRateSecondsPerLap: {
+        trend: {
           status: "unknown",
           reason: "catch estimate unavailable for the car behind",
         },

@@ -1,10 +1,11 @@
-import type { Estimate, EngineState, PaceConfidence } from "../engine";
+import type { Estimate, EngineState, LapsToCatch, PaceConfidence } from "../engine";
 import {
   engineMetricResultSchema,
   getCatchEstimateResultSchema,
   getFuelResultSchema,
   getGapsResultSchema,
   getPaceResultSchema,
+  getRaceSnapshotResultSchema,
   getRaceStatusResultSchema,
   type EngineMetricResult,
 } from "../contracts/agent";
@@ -103,43 +104,11 @@ export function createRaceTools(
     ),
     createTool(
       "get_catch_estimate",
-      "Get closing rates and laps-to-catch estimates ahead and behind.",
+      "Get who is gaining on whom and laps-to-catch estimates ahead and behind.",
       getCatchEstimateResultSchema,
       () => ({
-        ahead: {
-          closingRateSecondsPerLap: catchMetric(
-            state.closingRateSecondsPerLap,
-            "seconds per lap",
-            snapshotAgeMs,
-            "ahead",
-          ),
-          lapsToCatch: catchMetric(
-            state.lapsToCatch,
-            "laps",
-            snapshotAgeMs,
-            "ahead",
-            state.lapsToCatch.status === "ok"
-              ? state.lapsToCatch.value.confidence
-              : null,
-          ),
-        },
-        behind: {
-          closingRateSecondsPerLap: catchMetric(
-            state.closingRateBehindSecondsPerLap,
-            "seconds per lap",
-            snapshotAgeMs,
-            "behind",
-          ),
-          lapsToCatch: catchMetric(
-            state.lapsToCatchBehind,
-            "laps",
-            snapshotAgeMs,
-            "behind",
-            state.lapsToCatchBehind.status === "ok"
-              ? state.lapsToCatchBehind.value.confidence
-              : null,
-          ),
-        },
+        ahead: catchSide(state, "ahead", snapshotAgeMs),
+        behind: catchSide(state, "behind", snapshotAgeMs),
       }),
     ),
     createTool(
@@ -188,6 +157,113 @@ export function createRaceTools(
   return toolSpecs;
 }
 
+/** Gaps below this change per lap are reported as stable. */
+const STABLE_SECONDS_PER_LAP = 0.1;
+
+function round(value: number, decimals: number): number {
+  return Number(value.toFixed(decimals));
+}
+
+/** `rate` is positive when the chasing car gains. */
+function trendValue(rate: number, direction: "ahead" | "behind") {
+  const trend =
+    Math.abs(rate) < STABLE_SECONDS_PER_LAP
+      ? "stable"
+      : direction === "ahead"
+        ? rate > 0 ? "you_are_catching" : "car_ahead_pulling_away"
+        : rate > 0 ? "car_behind_catching_you" : "you_are_pulling_away";
+  return { trend, secondsPerLap: Math.abs(rate) };
+}
+
+function catchSide(state: EngineState, direction: "ahead" | "behind", dataAgeMs: number) {
+  const ahead = direction === "ahead";
+  const rate = ahead ? state.closingRateSecondsPerLap : state.closingRateBehindSecondsPerLap;
+  const laps = ahead ? state.lapsToCatch : state.lapsToCatchBehind;
+  const trend = catchMetric(rate, "seconds per lap", dataAgeMs, direction);
+  return {
+    trend:
+      trend.status === "ok"
+        ? { ...trend, value: trendValue(trend.value as number, direction) }
+        : trend,
+    lapsToCatch: catchMetric(
+      laps,
+      "laps",
+      dataAgeMs,
+      direction,
+      laps.status === "ok" ? laps.value.confidence : null,
+    ),
+  };
+}
+
+function snapshotSide(state: EngineState, direction: "ahead" | "behind", dataAgeMs: number) {
+  const ahead = direction === "ahead";
+  const side = catchSide(state, direction, dataAgeMs);
+  const trend = side.trend;
+  return {
+    gap: metric(
+      ahead ? state.gapAhead : state.gapBehind,
+      "seconds",
+      dataAgeMs,
+      null,
+      ({ gapSeconds, lapsApart }) => ({ seconds: round(gapSeconds, 1), lapsApart }),
+    ),
+    battle: metric(ahead ? state.battleAhead : state.battleBehind, "boolean", dataAgeMs),
+    trend:
+      trend.status === "ok"
+        ? {
+            ...trend,
+            value: {
+              ...(trend.value as ReturnType<typeof trendValue>),
+              secondsPerLap: round((trend.value as ReturnType<typeof trendValue>).secondsPerLap, 1),
+            },
+          }
+        : trend,
+    lapsToCatch:
+      side.lapsToCatch.status === "ok"
+        ? { ...side.lapsToCatch, value: roundedCatch(side.lapsToCatch.value) }
+        : side.lapsToCatch,
+  };
+}
+
+function roundedCatch(value: unknown): unknown {
+  const estimate = value as LapsToCatch;
+  return estimate.closing
+    ? { closing: true, laps: round(estimate.laps, 1), beforeFinish: estimate.beforeFinish }
+    : { closing: false };
+}
+
+export function createSnapshotTools(state: EngineState, snapshotAgeMs: number): RaceTool[] {
+  const age = snapshotAgeMs;
+  const status = createRaceTools(state, age)
+    .find((tool) => tool.name === "get_race_status")!
+    .execute({}) as z.infer<typeof getRaceStatusResultSchema>;
+  return [
+    createTool(
+      "get_race_snapshot",
+      "Get everything known about the race right now: position, laps left, cars ahead and behind, pace, fuel and fastest lap.",
+      getRaceSnapshotResultSchema,
+      () => ({
+        ...status,
+        carAhead: snapshotSide(state, "ahead", age),
+        carBehind: snapshotSide(state, "behind", age),
+        pace: metric(state.paceSecondsPerLap, "seconds per lap", age, state.paceConfidence, (value) =>
+          round(value, 2),
+        ),
+        paceDrop: metric(state.paceDrop, "seconds per lap", age, null, (value) => ({
+          slowerBySeconds: round(
+            Math.max(0, value.lastHalfMedianSeconds - value.firstHalfMedianSeconds),
+            1,
+          ),
+          warned: value.warningCount > 0,
+          cause: "not measured; possibly tyre wear",
+        })),
+        fuelPerLap: metric(state.fuelPerLap, "liters per lap", age, null, (value) => round(value, 2)),
+        lapsOfFuel: metric(state.lapsOfFuel, "laps", age, null, (value) => round(value, 1)),
+      }),
+    ),
+  ];
+}
+
 export interface LiveRaceSnapshot {
   state: EngineState;
   dataAgeMs: number;
@@ -201,43 +277,24 @@ const UNKNOWN_TELEMETRY_RESPONSE = {
 export function createLiveRaceTools(
   getSnapshot: () => LiveRaceSnapshot | undefined,
 ): RaceTool[] {
-  const placeholderState = {
-    gapAhead: { status: "unknown", reason: "placeholder" },
-    gapBehind: { status: "unknown", reason: "placeholder" },
-    paceSecondsPerLap: { status: "unknown", reason: "placeholder" },
-    paceConfidence: "low",
-    closingRateSecondsPerLap: { status: "unknown", reason: "placeholder" },
-    lapsToCatch: { status: "unknown", reason: "placeholder" },
-    closingRateBehindSecondsPerLap: { status: "unknown", reason: "placeholder" },
-    lapsToCatchBehind: { status: "unknown", reason: "placeholder" },
-    fuelPerLap: { status: "unknown", reason: "placeholder" },
-    lapsOfFuel: { status: "unknown", reason: "placeholder" },
-    lapsRemaining: { status: "unknown", reason: "placeholder" },
-    order: { status: "unknown", reason: "placeholder" },
-    fastestLap: { status: "unknown", reason: "placeholder" },
-  } as EngineState;
-
-  return createRaceTools(placeholderState, 0).map((template) => ({
-    name: template.name,
-    description: template.description,
-    inputSchema: template.inputSchema,
-    parametersJsonSchema: template.parametersJsonSchema,
-    outputSchema: template.outputSchema,
-    execute(input: unknown): unknown {
-      emptyToolInputSchema.parse(input);
-      const snapshot = getSnapshot();
-      if (snapshot === undefined) {
-        return UNKNOWN_TELEMETRY_RESPONSE;
-      }
-      const liveTool = createRaceTools(snapshot.state, snapshot.dataAgeMs).find(
-        (tool) => tool.name === template.name,
-      );
-      if (liveTool === undefined) {
-        return { status: "unknown", reason: `unknown tool: ${template.name}` };
-      }
-      return liveTool.execute(input);
+  const template = createSnapshotTools(unknownState(), 0)[0]!;
+  return [
+    {
+      ...template,
+      execute(input: unknown): unknown {
+        emptyToolInputSchema.parse(input);
+        const snapshot = getSnapshot();
+        if (snapshot === undefined) return UNKNOWN_TELEMETRY_RESPONSE;
+        return createSnapshotTools(snapshot.state, snapshot.dataAgeMs)[0]!.execute(input);
+      },
     },
-  }));
+  ];
+}
+
+/** Only used to read the tool's declaration before any telemetry arrives. */
+function unknownState(): EngineState {
+  const unknown = { status: "unknown", reason: "no telemetry received yet" };
+  return new Proxy({} as EngineState, { get: () => unknown });
 }
 
 function catchMetric<T>(

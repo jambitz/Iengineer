@@ -97,7 +97,7 @@
     "question": "Is the car behind catching me?",
     "expectedTool": "get_catch_estimate",
     "expectedNumbers": [],
-    "expectedUnknown": ["behind.closingRateSecondsPerLap.status", "behind.lapsToCatch.status"]
+    "expectedUnknown": ["behind.trend.status", "behind.lapsToCatch.status"]
   },
   {
     "id": "race-fuel-unknown",
@@ -348,7 +348,7 @@
     "question": "How quickly is the car behind closing, and how long to catch?",
     "expectedTool": "get_catch_estimate",
     "expectedNumbers": [
-      { "path": "behind.closingRateSecondsPerLap.value", "value": 0.48819732666015625, "tolerance": 0.0001 },
+      { "path": "behind.trend.value.secondsPerLap", "value": 0.48819732666015625, "tolerance": 0.0001 },
       { "path": "behind.lapsToCatch.value.laps", "value": 0.7927645775789693, "tolerance": 0.0001 }
     ],
     "expectedUnknown": []
@@ -376,7 +376,7 @@
     "question": "Am I closing on the car ahead?",
     "expectedTool": "get_catch_estimate",
     "expectedNumbers": [
-      { "path": "ahead.closingRateSecondsPerLap.value", "value": -1.1444015502929688, "tolerance": 0.0001 }
+      { "path": "ahead.trend.value.secondsPerLap", "value": 1.1444015502929688, "tolerance": 0.0001 }
     ],
     "expectedUnknown": []
   },
