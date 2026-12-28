@@ -185,7 +185,7 @@ export function startLiveEngineerBridge(
     connect: createLiveConnect(apiKey),
     model: process.env.IENGINEER_LIVE_MODEL?.trim() || DEFAULT_MODEL,
     voiceName: process.env.IENGINEER_VOICE?.trim() || DEFAULT_VOICE,
-    tools: createLiveRaceTools(options.getSnapshot),
+    tools: createLiveRaceTools(options.getSnapshot, { includeDriverNames: process.env.IENGINEER_SEND_DRIVER_NAMES === "true" }),
     timeoutMs: readTimeoutMs(process.env.IENGINEER_LLM_TIMEOUT_MS),
     onAudioChunk,
     onInterrupted: stopActivePlayback,

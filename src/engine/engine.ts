@@ -3,6 +3,7 @@ import {
   SESSION_FLAGS_CHECKERED,
   SESSION_FLAGS_WHITE,
   TRACK_LOCATION_NOT_IN_WORLD,
+  TRACK_LOCATION_OFF_TRACK,
   TRACK_LOCATION_ON_TRACK,
   type CarFrame,
   type Frame,
@@ -94,7 +95,30 @@ export interface LapsRemainingValue {
   confidence?: PaceConfidence;
 }
 
+export interface DriverSummary {
+  carIdx: number;
+  carNumber: string | null;
+  name: string | null;
+  isPlayer: boolean;
+  /** By track progress in a race, by best lap otherwise; null without data. */
+  position: number | null;
+  classPosition: number | null;
+  lastLapSeconds: number | null;
+  bestLapSeconds: number | null;
+  /** Mean of every clean lap seen this session. */
+  averageLapSeconds: number | null;
+  cleanLapCount: number;
+  /** Race only. Positive: the car is ahead of the player. Null when unknown. */
+  gapToPlayerSeconds: number | null;
+  lapsApart: number | null;
+  onPitRoad: boolean;
+  offTrack: boolean;
+}
+
 export interface EngineState {
+  sessionKind: "race" | "qualifying" | "practice" | "other" | null;
+  playerIncidents: Estimate<number>;
+  field: Estimate<DriverSummary[]>;
   progress: Estimate<number>;
   order: Estimate<OrderEntry[]>;
   gapAhead: Estimate<GapResult>;
@@ -157,6 +181,8 @@ interface CarState {
   lastLap: number | undefined;
   history: Sample[];
   cleanLaps: number[];
+  cleanLapTotalSeconds: number;
+  cleanLapCount: number;
   initialized: boolean;
   fuelStartLiters: number | null;
   incidentsAtLapStart: number | null;
@@ -326,6 +352,8 @@ export function createEngine(config: EngineConfig = {}): Engine {
         lastLap: undefined,
         history: [],
         cleanLaps: [],
+        cleanLapTotalSeconds: 0,
+        cleanLapCount: 0,
         initialized: false,
         fuelStartLiters: null,
         incidentsAtLapStart: null,
@@ -390,6 +418,8 @@ export function createEngine(config: EngineConfig = {}): Engine {
 
     if (clean && lapTime !== undefined) {
       state.cleanLaps.push(lapTime);
+      state.cleanLapTotalSeconds += lapTime;
+      state.cleanLapCount += 1;
       while (state.cleanLaps.length > paceWindow) {
         state.cleanLaps.shift();
       }
@@ -710,6 +740,76 @@ export function createEngine(config: EngineConfig = {}): Engine {
       );
       let lapsToCatchBehind = behindCatch.lapsToCatch;
 
+      // --- Every driver in the session ---
+      const positive = (value: number | null | undefined): number | null =>
+        typeof value === "number" && value > 0 ? value : null;
+      const summaries: DriverSummary[] = [];
+      const progressOf = new Map<number, number>();
+      frame.cars.forEach((car, carIdx) => {
+        const name = driverNames.get(carIdx);
+        if (name === undefined || /pace car/i.test(name)) return;
+        const state = carStates.get(carIdx);
+        const isPlayer = carIdx === playerCarIdx;
+        const progress = state?.progress;
+        if (progress !== undefined && progress >= 0) progressOf.set(carIdx, progress);
+        let gapToPlayerSeconds: number | null = null;
+        let lapsApart: number | null = null;
+        const inWorld =
+          car.trackSurface !== null && car.trackSurface !== TRACK_LOCATION_NOT_IN_WORLD;
+        if (
+          kind === "race" && !isPlayer && inWorld && car.onPitRoad !== true &&
+          state !== undefined && playerState !== undefined &&
+          progress !== undefined && playerProgress !== undefined
+        ) {
+          const ahead = progress > playerProgress;
+          const when = ahead
+            ? timeAtProgress(state.history, playerProgress)
+            : timeAtProgress(playerState.history, progress);
+          if (when !== undefined) {
+            gapToPlayerSeconds = (ahead ? 1 : -1) * (sessionTime - when);
+          }
+          lapsApart = Math.floor(Math.abs(progress - playerProgress) + 1e-9);
+        }
+        summaries.push({
+          carIdx,
+          carNumber: driverCarNumbers.get(carIdx) ?? null,
+          name: name || null,
+          isPlayer,
+          position: null,
+          classPosition: null,
+          lastLapSeconds: positive(car.lastLapTimeSeconds),
+          bestLapSeconds: positive(car.bestLapTimeSeconds),
+          averageLapSeconds:
+            state !== undefined && state.cleanLapCount > 0
+              ? state.cleanLapTotalSeconds / state.cleanLapCount
+              : null,
+          cleanLapCount: state?.cleanLapCount ?? 0,
+          gapToPlayerSeconds,
+          lapsApart,
+          onPitRoad: car.onPitRoad === true,
+          offTrack: car.trackSurface === TRACK_LOCATION_OFF_TRACK,
+        });
+      });
+      const rankKey = (driver: DriverSummary): number | undefined => {
+        if (kind === "race") {
+          const progress = progressOf.get(driver.carIdx);
+          return progress === undefined ? undefined : -progress;
+        }
+        return driver.bestLapSeconds ?? undefined;
+      };
+      const ranked = summaries
+        .filter((driver) => rankKey(driver) !== undefined)
+        .sort((a, b) => rankKey(a)! - rankKey(b)!);
+      const perClass = new Map<number | null, number>();
+      ranked.forEach((driver, index) => {
+        const classId = carClassOf(frame.cars[driver.carIdx]!, driver.carIdx);
+        const classPosition = (perClass.get(classId) ?? 0) + 1;
+        perClass.set(classId, classPosition);
+        driver.position = index + 1;
+        driver.classPosition = classPosition;
+      });
+      summaries.sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity));
+
       // --- Laps remaining ---
       const sessionLapsLimit = sessionEntry?.sessionLaps ?? undefined;
       const unlimited =
@@ -914,6 +1014,10 @@ export function createEngine(config: EngineConfig = {}): Engine {
         },
         fuelPerLap,
         lapsOfFuel,
+        sessionKind: kind ?? null,
+        playerIncidents:
+          currentIncidents !== null ? ok(currentIncidents, 1) : unknown("incident count unavailable"),
+        field: summaries.length > 0 ? ok(summaries, summaries.length) : unknown("no driver data yet"),
         completedLap,
       };
     },

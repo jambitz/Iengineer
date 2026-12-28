@@ -67,6 +67,8 @@ const snapshotSideSchema = z.object({
 });
 
 export const getRaceSnapshotResultSchema = z.object({
+  session: z.string(),
+  yourIncidents: engineMetricResultSchema,
   position: engineMetricResultSchema,
   lapsRemaining: engineMetricResultSchema,
   carAhead: snapshotSideSchema,
@@ -77,5 +79,27 @@ export const getRaceSnapshotResultSchema = z.object({
   lapsOfFuel: engineMetricResultSchema,
   fastestLap: engineMetricResultSchema,
 });
+
+const fieldDriverSchema = z.object({
+  carNumber: z.string().nullable(),
+  name: z.string().optional(),
+  isYou: z.boolean(),
+  position: z.number().int().nullable(),
+  classPosition: z.number().int().nullable(),
+  lastLap: z.string().nullable(),
+  bestLap: z.string().nullable(),
+  averageLap: z.string().nullable(),
+  cleanLaps: z.number().int(),
+  gapSeconds: z.number().nullable(),
+  relative: z.enum(["ahead_of_you", "behind_you"]).nullable(),
+  lapsApart: z.number().int().nullable(),
+  inPits: z.boolean(),
+  offTrack: z.boolean(),
+});
+
+export const getFieldResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("ok"), session: z.string(), dataAgeMs: z.number(), drivers: z.array(fieldDriverSchema) }),
+  z.object({ status: z.literal("unknown"), session: z.string(), dataAgeMs: z.number(), reason: z.string() }),
+]);
 
 export type EngineMetricResult = z.infer<typeof engineMetricResultSchema>;

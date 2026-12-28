@@ -137,7 +137,9 @@ async function main(): Promise<void> {
   const model = process.env.IENGINEER_LIVE_MODEL?.trim() || DEFAULT_MODEL;
   const voiceName = process.env.IENGINEER_VOICE?.trim() || DEFAULT_VOICE;
   const timeoutMs = readTimeoutMs(process.env.IENGINEER_LLM_TIMEOUT_MS);
-  const tools = createSnapshotTools(snapshot.engineState, snapshot.snapshotAgeMs);
+  const tools = createSnapshotTools(snapshot.engineState, snapshot.snapshotAgeMs, {
+    includeDriverNames: process.env.IENGINEER_SEND_DRIVER_NAMES === "true",
+  });
   const connect = createLiveConnect(apiKey);
   const turnId = `ask-live-${Date.now()}`;
   const abortController = new AbortController();

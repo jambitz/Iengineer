@@ -173,7 +173,9 @@ async function main(): Promise<void> {
     atSeconds: options.atSeconds!,
     ...(options.sessionNum === undefined ? {} : { sessionNum: options.sessionNum }),
   });
-  const tools = createSnapshotTools(snapshot.engineState, snapshot.snapshotAgeMs);
+  const tools = createSnapshotTools(snapshot.engineState, snapshot.snapshotAgeMs, {
+    includeDriverNames: process.env.IENGINEER_SEND_DRIVER_NAMES === "true",
+  });
   const output = new AudifyAudioOutput(
     { ...outputFormat, deviceId: selectedOutput.deviceId },
     { audio },

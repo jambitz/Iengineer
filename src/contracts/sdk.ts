@@ -54,3 +54,6 @@ export const TRACK_LOCATION_NOT_IN_WORLD = -1;
 
 /** `TrackLocation.OnTrack`. */
 export const TRACK_LOCATION_ON_TRACK = 3;
+
+/** `TrackLocation.OffTrack`. */
+export const TRACK_LOCATION_OFF_TRACK = 0;

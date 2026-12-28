@@ -4,7 +4,8 @@ import { createLiveRaceTools, createSnapshotTools } from "../tools";
 
 const ok = <T>(value: T) => ({ status: "ok" as const, value, sampleCount: 3 });
 
-function state(overrides: Record<string, unknown>): EngineState {
+function state(fields: Record<string, unknown>): EngineState {
+  const overrides = { sessionKind: "race", ...fields };
   const unknown = { status: "unknown", reason: "not enough data" };
   return new Proxy(overrides as unknown as EngineState, {
     get: (target, key) => (target as unknown as Record<string, unknown>)[key as string] ?? unknown,
@@ -45,7 +46,7 @@ describe("race snapshot tool", () => {
   it("is the only live tool and reads the latest state on each call", () => {
     const source: { state?: EngineState } = {};
     const tools = createLiveRaceTools(() => source.state && { state: source.state, dataAgeMs: 5 });
-    expect(tools.map((tool) => tool.name)).toEqual(["get_race_snapshot"]);
+    expect(tools.map((tool) => tool.name)).toEqual(["get_race_snapshot", "get_field"]);
     expect(tools[0]!.execute({})).toMatchObject({ status: "unknown" });
     source.state = state({ lapsOfFuel: ok(12.34) });
     expect(tools[0]!.execute({})).toMatchObject({ lapsOfFuel: { value: 12.3 } });

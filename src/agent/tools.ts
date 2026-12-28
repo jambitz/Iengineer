@@ -2,6 +2,7 @@ import type { Estimate, EngineState, LapsToCatch, PaceConfidence } from "../engi
 import {
   engineMetricResultSchema,
   getCatchEstimateResultSchema,
+  getFieldResultSchema,
   getFuelResultSchema,
   getGapsResultSchema,
   getPaceResultSchema,
@@ -232,7 +233,60 @@ function roundedCatch(value: unknown): unknown {
     : { closing: false };
 }
 
-export function createSnapshotTools(state: EngineState, snapshotAgeMs: number): RaceTool[] {
+export interface ToolOptions {
+  /** Driver names leave the machine only when this is on. */
+  includeDriverNames?: boolean;
+}
+
+/** `92.44` -> `1:32.4`, `58.21` -> `58.2`. */
+export function formatLapTime(seconds: number): string {
+  const tenths = Math.round(seconds * 10);
+  const minutes = Math.floor(tenths / 600);
+  const rest = ((tenths % 600) / 10).toFixed(1);
+  return minutes === 0 ? rest : `${minutes}:${rest.padStart(4, "0")}`;
+}
+
+function formatOptionalLap(seconds: number | null): string | null {
+  return seconds === null ? null : formatLapTime(seconds);
+}
+
+function fieldResult(state: EngineState, dataAgeMs: number, includeNames: boolean) {
+  const session = state.sessionKind ?? "unknown";
+  if (state.field.status !== "ok") {
+    return { status: "unknown", session, dataAgeMs, reason: state.field.reason };
+  }
+  return {
+    status: "ok",
+    session,
+    dataAgeMs,
+    drivers: state.field.value.map((driver) => ({
+      carNumber: driver.carNumber,
+      ...(includeNames && driver.name !== null ? { name: driver.name } : {}),
+      isYou: driver.isPlayer,
+      position: driver.position,
+      classPosition: driver.classPosition,
+      lastLap: formatOptionalLap(driver.lastLapSeconds),
+      bestLap: formatOptionalLap(driver.bestLapSeconds),
+      averageLap: formatOptionalLap(driver.averageLapSeconds),
+      cleanLaps: driver.cleanLapCount,
+      gapSeconds:
+        driver.gapToPlayerSeconds === null ? null : round(Math.abs(driver.gapToPlayerSeconds), 1),
+      relative:
+        driver.gapToPlayerSeconds === null
+          ? null
+          : driver.gapToPlayerSeconds > 0 ? "ahead_of_you" : "behind_you",
+      lapsApart: driver.lapsApart,
+      inPits: driver.onPitRoad,
+      offTrack: driver.offTrack,
+    })),
+  };
+}
+
+export function createSnapshotTools(
+  state: EngineState,
+  snapshotAgeMs: number,
+  { includeDriverNames = false }: ToolOptions = {},
+): RaceTool[] {
   const age = snapshotAgeMs;
   const status = createRaceTools(state, age)
     .find((tool) => tool.name === "get_race_status")!
@@ -244,11 +298,20 @@ export function createSnapshotTools(state: EngineState, snapshotAgeMs: number): 
       getRaceSnapshotResultSchema,
       () => ({
         ...status,
+        fastestLap: metric(state.fastestLap, "lap time", age, null, ({ overall, inPlayerClass }) => {
+          const holder = (entry: typeof overall) =>
+            entry && {
+              carNumber: entry.carNumber,
+              lapTime: formatLapTime(entry.lapTimeSeconds),
+              ...(includeDriverNames && entry.driverName ? { name: entry.driverName } : {}),
+            };
+          return { overall: holder(overall), inPlayerClass: holder(inPlayerClass) };
+        }),
+        session: state.sessionKind ?? "unknown",
+        yourIncidents: metric(state.playerIncidents, "incident points", age),
         carAhead: snapshotSide(state, "ahead", age),
         carBehind: snapshotSide(state, "behind", age),
-        pace: metric(state.paceSecondsPerLap, "seconds per lap", age, state.paceConfidence, (value) =>
-          round(value, 2),
-        ),
+        pace: metric(state.paceSecondsPerLap, "lap time", age, state.paceConfidence, formatLapTime),
         paceDrop: metric(state.paceDrop, "seconds per lap", age, null, (value) => ({
           slowerBySeconds: round(
             Math.max(0, value.lastHalfMedianSeconds - value.firstHalfMedianSeconds),
@@ -260,6 +323,12 @@ export function createSnapshotTools(state: EngineState, snapshotAgeMs: number): 
         fuelPerLap: metric(state.fuelPerLap, "liters per lap", age, null, (value) => round(value, 2)),
         lapsOfFuel: metric(state.lapsOfFuel, "laps", age, null, (value) => round(value, 1)),
       }),
+    ),
+    createTool(
+      "get_field",
+      "Get every driver in the session: car number, position, last, best and average lap, gap to you, pits and off track. Use it for questions about a specific driver.",
+      getFieldResultSchema,
+      () => fieldResult(state, age, includeDriverNames),
     ),
   ];
 }
@@ -276,19 +345,19 @@ const UNKNOWN_TELEMETRY_RESPONSE = {
 
 export function createLiveRaceTools(
   getSnapshot: () => LiveRaceSnapshot | undefined,
+  options: ToolOptions = {},
 ): RaceTool[] {
-  const template = createSnapshotTools(unknownState(), 0)[0]!;
-  return [
-    {
-      ...template,
-      execute(input: unknown): unknown {
-        emptyToolInputSchema.parse(input);
-        const snapshot = getSnapshot();
-        if (snapshot === undefined) return UNKNOWN_TELEMETRY_RESPONSE;
-        return createSnapshotTools(snapshot.state, snapshot.dataAgeMs)[0]!.execute(input);
-      },
+  return createSnapshotTools(unknownState(), 0, options).map((template) => ({
+    ...template,
+    execute(input: unknown): unknown {
+      emptyToolInputSchema.parse(input);
+      const snapshot = getSnapshot();
+      if (snapshot === undefined) return UNKNOWN_TELEMETRY_RESPONSE;
+      return createSnapshotTools(snapshot.state, snapshot.dataAgeMs, options)
+        .find((tool) => tool.name === template.name)!
+        .execute(input);
     },
-  ];
+  }));
 }
 
 /** Only used to read the tool's declaration before any telemetry arrives. */
