@@ -95,6 +95,15 @@ export interface LapsRemainingValue {
   confidence?: PaceConfidence;
 }
 
+/** A car physically next to the player on the road, whatever its race position. */
+export interface TrackNeighbour {
+  carIdx: number;
+  /** Null when the history does not reach that far. */
+  gapSeconds: number | null;
+  /** Race only. Positive: that car has done more laps than the player. */
+  lapDifference: number | null;
+}
+
 export interface DriverSummary {
   carIdx: number;
   carNumber: string | null;
@@ -119,6 +128,8 @@ export interface EngineState {
   sessionKind: "race" | "qualifying" | "practice" | "other" | null;
   playerIncidents: Estimate<number>;
   field: Estimate<DriverSummary[]>;
+  carInFrontOnTrack: Estimate<TrackNeighbour>;
+  carBehindOnTrack: Estimate<TrackNeighbour>;
   progress: Estimate<number>;
   order: Estimate<OrderEntry[]>;
   gapAhead: Estimate<GapResult>;
@@ -810,6 +821,49 @@ export function createEngine(config: EngineConfig = {}): Engine {
       });
       summaries.sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity));
 
+      // --- Physical neighbours on the road, in every session type ---
+      const playerCarNow = playerCarIdx === null ? undefined : frame.cars[playerCarIdx];
+      const onRoad = (car: CarFrame | undefined): car is CarFrame & { lapDistPct: number } =>
+        car !== undefined &&
+        car.lapDistPct !== null && car.lapDistPct >= 0 &&
+        car.onPitRoad !== true &&
+        car.trackSurface !== null && car.trackSurface !== TRACK_LOCATION_NOT_IN_WORLD;
+      const neighbour = (inFront: boolean): Estimate<TrackNeighbour> => {
+        if (!onRoad(playerCarNow)) return unknown("you are not on the road");
+        let nearest: { carIdx: number; distance: number } | undefined;
+        for (const { carIdx, isPlayer } of summaries) {
+          const car = frame.cars[carIdx];
+          if (isPlayer || !onRoad(car)) continue;
+          const delta = inFront
+            ? car.lapDistPct - playerCarNow.lapDistPct
+            : playerCarNow.lapDistPct - car.lapDistPct;
+          const distance = (delta + 1) % 1;
+          if (nearest === undefined || distance < nearest.distance) nearest = { carIdx, distance };
+        }
+        if (nearest === undefined) return unknown("no other car on the road");
+        const rivalState = carStates.get(nearest.carIdx);
+        // The chaser's gap: time since the leading car was where the chaser is now.
+        const leading = inFront ? rivalState : playerState;
+        const when =
+          leading?.progress === undefined
+            ? undefined
+            : timeAtProgress(leading.history, leading.progress - nearest.distance);
+        const rivalProgress = rivalState?.progress;
+        return ok(
+          {
+            carIdx: nearest.carIdx,
+            gapSeconds: when === undefined ? null : sessionTime - when,
+            lapDifference:
+              kind === "race" && rivalProgress !== undefined && playerProgress !== undefined
+                ? Math.round(
+                    rivalProgress - playerProgress - (inFront ? nearest.distance : -nearest.distance),
+                  )
+                : null,
+          },
+          1,
+        );
+      };
+
       // --- Laps remaining ---
       const sessionLapsLimit = sessionEntry?.sessionLaps ?? undefined;
       const unlimited =
@@ -1018,6 +1072,8 @@ export function createEngine(config: EngineConfig = {}): Engine {
         playerIncidents:
           currentIncidents !== null ? ok(currentIncidents, 1) : unknown("incident count unavailable"),
         field: summaries.length > 0 ? ok(summaries, summaries.length) : unknown("no driver data yet"),
+        carInFrontOnTrack: neighbour(true),
+        carBehindOnTrack: neighbour(false),
         completedLap,
       };
     },

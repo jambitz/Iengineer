@@ -88,6 +88,8 @@ function engineState(overrides: Partial<EngineState> = {}): EngineState {
     sessionKind: null,
     playerIncidents: unknownEstimate(),
     field: unknownEstimate(),
+    carInFrontOnTrack: unknownEstimate(),
+    carBehindOnTrack: unknownEstimate(),
     closingRateSecondsPerLap: unknownEstimate(),
     lapsToCatch: unknownEstimate(),
     closingRateBehindSecondsPerLap: unknownEstimate(),

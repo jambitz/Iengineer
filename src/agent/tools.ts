@@ -255,11 +255,8 @@ function fieldResult(state: EngineState, dataAgeMs: number, includeNames: boolea
   if (state.field.status !== "ok") {
     return { status: "unknown", session, dataAgeMs, reason: state.field.reason };
   }
-  return {
-    status: "ok",
-    session,
-    dataAgeMs,
-    drivers: state.field.value.map((driver) => ({
+  const drivers = state.field.value;
+  const describe = (driver: (typeof drivers)[number]) => ({
       carNumber: driver.carNumber,
       ...(includeNames && driver.name !== null ? { name: driver.name } : {}),
       isYou: driver.isPlayer,
@@ -278,7 +275,27 @@ function fieldResult(state: EngineState, dataAgeMs: number, includeNames: boolea
       lapsApart: driver.lapsApart,
       inPits: driver.onPitRoad,
       offTrack: driver.offTrack,
-    })),
+  });
+  const onTrack = (estimate: EngineState["carInFrontOnTrack"]) => {
+    if (estimate.status !== "ok") return { unknown: estimate.reason };
+    const { carIdx, gapSeconds, lapDifference } = estimate.value;
+    const driver = drivers.find((candidate) => candidate.carIdx === carIdx);
+    if (driver === undefined) return { unknown: "that driver is not in the session list" };
+    return {
+      ...describe(driver),
+      trackGapSeconds: gapSeconds === null ? null : round(gapSeconds, 1),
+      lapDifference,
+    };
+  };
+  return {
+    status: "ok",
+    session,
+    dataAgeMs,
+    onTrack: {
+      carInFrontOfYou: onTrack(state.carInFrontOnTrack),
+      carBehindYou: onTrack(state.carBehindOnTrack),
+    },
+    drivers: drivers.map(describe),
   };
 }
 
@@ -326,7 +343,7 @@ export function createSnapshotTools(
     ),
     createTool(
       "get_field",
-      "Get every driver in the session: car number, position, last, best and average lap, gap to you, pits and off track. Use it for questions about a specific driver.",
+      "Get every driver in the session: car number, position, last, best and average lap, gap to you, pits and off track, plus the cars physically in front of and behind you on the road. Use it for questions about a specific driver or the car in front or behind.",
       getFieldResultSchema,
       () => fieldResult(state, age, includeDriverNames),
     ),

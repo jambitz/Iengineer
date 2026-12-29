@@ -97,8 +97,18 @@ const fieldDriverSchema = z.object({
   offTrack: z.boolean(),
 });
 
+const onTrackSchema = z.union([
+  fieldDriverSchema.extend({
+    trackGapSeconds: z.number().nullable(),
+    lapDifference: z.number().int().nullable(),
+  }),
+  z.object({ unknown: z.string() }),
+]);
+
 export const getFieldResultSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("ok"), session: z.string(), dataAgeMs: z.number(), drivers: z.array(fieldDriverSchema) }),
+  z.object({ status: z.literal("ok"), session: z.string(), dataAgeMs: z.number(),
+    onTrack: z.object({ carInFrontOfYou: onTrackSchema, carBehindYou: onTrackSchema }),
+    drivers: z.array(fieldDriverSchema) }),
   z.object({ status: z.literal("unknown"), session: z.string(), dataAgeMs: z.number(), reason: z.string() }),
 ]);
 

@@ -41,7 +41,7 @@ function field(sessionType: string, includeDriverNames: boolean) {
   let state = engine.update(frame(0, 1.1, 1.12), session(sessionType));
   for (let t = 1; t <= 10; t += 1) state = engine.update(frame(t, 1.1 + t * 0.01, 1.12 + t * 0.01));
   const [snapshot, all] = createSnapshotTools(state, 0, { includeDriverNames });
-  return { snapshot: snapshot!.execute({}), all: all!.execute({}) as { drivers: unknown[] } };
+  return { snapshot: snapshot!.execute({}), all: all!.execute({}) as { drivers: unknown[]; onTrack: unknown } };
 }
 
 describe("field tool", () => {
@@ -66,6 +66,19 @@ describe("field tool", () => {
     expect(all.drivers[0]).toMatchObject({ isYou: true, position: 1, bestLap: "1:32.4" });
     expect(all.drivers[1]).toMatchObject({ position: 2, gapSeconds: null });
   });
+
+  it.each(["Race", "Practice", "Lone Qualify"])(
+    "names the car physically in front and behind in %s",
+    (sessionType) => {
+      const { all } = field(sessionType, true);
+      expect(all).toMatchObject({
+        onTrack: {
+          carInFrontOfYou: { name: "Rival Bot", trackGapSeconds: 2, bestLap: "1:33.1" },
+          carBehindYou: { carNumber: "01" },
+        },
+      });
+    },
+  );
 
   it("does not send names unless enabled", () => {
     expect(JSON.stringify(field("Race", false))).not.toContain("Rival Bot");
