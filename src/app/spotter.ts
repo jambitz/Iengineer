@@ -163,6 +163,7 @@ async function main(): Promise<void> {
       engineState,
     );
     latestValidationState = rules.validationState;
+    engineerBridge?.update(frame, engineState);
     for (const event of events) {
       console.log(formatSpotterCall(event));
       if (queue !== undefined && !queue.enqueue(event.call, latestValidationState)) {

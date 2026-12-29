@@ -500,8 +500,13 @@ export class LiveEngineerSession {
     this.emitTiming(this.currentTurnId, "session-connected");
   }
 
-  async startActivity(turnId: string): Promise<void> {
-    if (this.activeTurn !== undefined && !this.activeTurn.settled) {
+  /** True while a driver question or an announcement is in progress. */
+  get isBusy(): boolean {
+    return this.activeTurn !== undefined && !this.activeTurn.settled;
+  }
+
+  private async beginTurn(turnId: string): Promise<LiveEngineerSessionHandle> {
+    if (this.isBusy) {
       this.interruptActiveTurn();
     }
     this.currentTurnId = turnId;
@@ -524,8 +529,25 @@ export class LiveEngineerSession {
       resolve: () => undefined,
       reject: () => undefined,
     };
+    return session;
+  }
+
+  async startActivity(turnId: string): Promise<void> {
+    const session = await this.beginTurn(turnId);
     session.sendRealtimeInput({ activityStart: {} });
     this.emitTiming(turnId, "activity-start-sent");
+  }
+
+  /** A turn the engineer starts on its own, from text instead of the microphone. */
+  async announce(turnId: string, text: string): Promise<LiveEngineerTurnResult> {
+    const session = await this.beginTurn(turnId);
+    const turn = this.activeTurn!;
+    return new Promise<LiveEngineerTurnResult>((resolve, reject) => {
+      turn.resolve = resolve;
+      turn.reject = reject;
+      this.armSilenceTimeout(turn);
+      session.sendRealtimeInput({ text });
+    });
   }
 
   sendAudioChunk(pcm16Mono16k: Buffer): void {

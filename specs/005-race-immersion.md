@@ -13,7 +13,7 @@ Code detects events and computes values. The voice only reports them. Unknown is
 - Fuel not enough to finish.
 - Practice: lap time and personal best. Qualifying: lap time, position and gap to pole. No race gap calls outside a race.
 
-## Phase 3: proactive engineer (Gemini Live)
+## Phase 3: proactive engineer (Gemini Live, implemented except worst sector)
 - Start: grid position and quickest drivers (only from recorded times).
 - New fastest lap with name and number.
 - Finish-line comment on position; overtakes; podium in reach; win only when the player crosses the line.

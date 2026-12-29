@@ -233,4 +233,24 @@ describe("LiveEngineerSession", () => {
       vi.useRealTimers();
     }
   });
+
+  it("announces from a text turn without microphone activity", async () => {
+    const fake = createFakePersistentConnect();
+    const session = new LiveEngineerSession({
+      connect: fake.connect,
+      model: "m",
+      voiceName: "Kore",
+      tools: [],
+      timeoutMs: 1000,
+    });
+    const announced = session.announce("event", "[RACE EVENT: finish]");
+    await vi.waitFor(() => expect(session.isBusy).toBe(true));
+    await Promise.resolve();
+    fake.sessions[0]!.params.callbacks.onmessage({
+      serverContent: { turnComplete: true },
+    } as LiveServerMessage);
+    await expect(announced).resolves.toMatchObject({ interrupted: false });
+    expect(session.isBusy).toBe(false);
+    session.close();
+  });
 });

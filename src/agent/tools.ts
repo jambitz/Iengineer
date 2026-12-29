@@ -303,6 +303,21 @@ function fieldResult(state: EngineState, dataAgeMs: number, includeNames: boolea
   };
 }
 
+/** Once the flag is out, the snapshot reports the finishing position. */
+function finishedPosition(state: EngineState, dataAgeMs: number) {
+  if (state.playerFinishPosition == null) return {};
+  return {
+    position: {
+      status: "ok" as const,
+      value: state.playerFinishPosition,
+      units: "finishing position in class",
+      confidence: null,
+      sampleCount: 1,
+      dataAgeMs,
+    },
+  };
+}
+
 export function createSnapshotTools(
   state: EngineState,
   snapshotAgeMs: number,
@@ -319,6 +334,7 @@ export function createSnapshotTools(
       getRaceSnapshotResultSchema,
       () => ({
         ...status,
+        ...finishedPosition(state, age),
         fastestLap: metric(state.fastestLap, "lap time", age, null, ({ overall, inPlayerClass }) => {
           const holder = (entry: typeof overall) =>
             entry && {

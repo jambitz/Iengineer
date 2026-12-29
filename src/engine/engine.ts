@@ -125,6 +125,8 @@ export interface DriverSummary {
 }
 
 export interface EngineState {
+  /** Class position when the player took the flag; absent until then. */
+  playerFinishPosition?: number | null;
   sessionKind: "race" | "qualifying" | "practice" | "other" | null;
   playerIncidents: Estimate<number>;
   field: Estimate<DriverSummary[]>;
@@ -317,6 +319,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
 
   let carStates = new Map<number, CarState>();
   let sessionNum: number | undefined;
+  let playerFinish: { position: number | null; classPosition: number | null } | undefined;
   let lastSessionTimeSeconds: number | undefined;
   let currentSession: SessionInfo | undefined;
   let driverNames = new Map<number, string>();
@@ -333,6 +336,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
   let cautionActive = false;
 
   function resetState(): void {
+    playerFinish = undefined;
     carStates = new Map();
     fuelSamples = [];
     stintCleanLaps = [];
@@ -823,6 +827,15 @@ export function createEngine(config: EngineConfig = {}): Engine {
         driver.position = index + 1;
         driver.classPosition = classPosition;
       });
+      // Others keep driving after the flag, so keep the result at the line.
+      const me = summaries.find((driver) => driver.isPlayer);
+      if (
+        kind === "race" && me !== undefined && playerFinish === undefined &&
+        completedLap !== null && ((frame.sessionFlags ?? 0) & SESSION_FLAGS_CHECKERED) !== 0
+      ) {
+        playerFinish = { position: me.position, classPosition: me.classPosition };
+      }
+      if (me !== undefined && playerFinish !== undefined) Object.assign(me, playerFinish);
       summaries.sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity));
 
       // --- Physical neighbours on the road, in every session type ---
@@ -1076,6 +1089,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
         playerIncidents:
           currentIncidents !== null ? ok(currentIncidents, 1) : unknown("incident count unavailable"),
         field: summaries.length > 0 ? ok(summaries, summaries.length) : unknown("no driver data yet"),
+        playerFinishPosition: playerFinish?.classPosition ?? null,
         carInFrontOnTrack: neighbour(true),
         carBehindOnTrack: neighbour(false),
         completedLap,

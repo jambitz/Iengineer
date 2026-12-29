@@ -1,12 +1,15 @@
 import { existsSync } from "node:fs";
 import {
-  LiveEngineerError,
   LiveEngineerSession,
-  LiveEngineerTimeoutError,
   type LiveAudioChunk,
+  type LiveEngineerTurnResult,
 } from "../agent/live-engineer";
 import { createLiveRaceTools, type LiveRaceSnapshot } from "../agent/tools";
+import type { Frame } from "../contracts";
+import { RaceEventDetector, type EngineState, type RaceEvent } from "../engine";
 import type { AudioClip, AudioOutputFormat } from "../voice/audio-assets";
+import { createPttBeeps } from "../voice/ptt-beeps";
+import { eventPrompt, ProactiveRadio } from "./proactive-radio";
 import {
   AudifyAudioInput,
   createRtAudioInput,
@@ -97,6 +100,8 @@ export interface LiveEngineerBridgeOptions {
 }
 
 export interface LiveEngineerBridge {
+  /** Feed every frame so the engineer can speak up on his own. */
+  update(frame: Frame, state: EngineState): void;
   close(): void;
 }
 
@@ -204,6 +209,100 @@ export function startLiveEngineerBridge(
     },
   );
 
+  /** Streams one Live turn, asked or announced, through the radio. */
+  const playTurn = (start: () => Promise<LiveEngineerTurnResult>): Promise<void> =>
+    options.arbiter.runEngineerTurn(
+      async () => {
+        const controller = new AbortController();
+        const queue = createPushableQueue<AudioClip>();
+        const processor = createStreamingRadioProcessor({
+          inputSampleRateHz: DEFAULT_INPUT_SAMPLE_RATE_HZ,
+          outputFormat: options.outputFormat,
+          filterPreset: "medium",
+          beepPreset: options.beepPreset,
+          intensity: options.intensity,
+        });
+        activeAbort = controller;
+        activeQueue = queue;
+        activeProcessor = processor;
+        openedTransmission = false;
+        const playback = options.output
+          .playStream(queue, controller.signal)
+          .catch((error: unknown) => {
+            if (!controller.signal.aborted) {
+              console.error(
+                `[engineer] playback error: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+          });
+        try {
+          const result = await start();
+          if (openedTransmission && !result.interrupted) {
+            const closeClip = processor.getClosingClip();
+            if (closeClip.samples.length > 0) {
+              queue.push(closeClip);
+            }
+          }
+          queue.close();
+          await playback;
+          if (result.inputTranscript.length > 0) {
+            console.log(`You: ${result.inputTranscript}`);
+          }
+          if (result.transcript.length > 0) {
+            console.log(`Engineer: ${result.transcript}`);
+          } else if (!result.interrupted && result.inputTranscript.length === 0) {
+            console.log("Say again.");
+          }
+        } catch (error: unknown) {
+          stopActivePlayback();
+          await playback.catch(() => undefined);
+          reportRadioProblemOnce(error instanceof Error ? error.message : String(error));
+        } finally {
+          stopActivePlayback();
+        }
+      },
+      () => {
+        liveSession.interruptActiveTurn();
+        stopActivePlayback();
+      },
+    );
+
+  // --- The engineer speaking on his own ---
+  const proactive = process.env.IENGINEER_PROACTIVE !== "false";
+  const includeNames = process.env.IENGINEER_SEND_DRIVER_NAMES === "true";
+  const detector = new RaceEventDetector();
+  const gapSeconds = Number(process.env.IENGINEER_PROACTIVE_GAP_SECONDS || 20);
+  const radio = new ProactiveRadio({
+    minGapMs: Number.isFinite(gapSeconds) && gapSeconds >= 0 ? gapSeconds * 1000 : 20_000,
+  });
+  let pttHeld = false;
+  let announcing = false;
+
+  const announce = (event: RaceEvent): void => {
+    announcing = true;
+    turnSeq += 1;
+    const turnId = `race-event-${turnSeq}`;
+    console.error(`[engineer] event ${event.type}`);
+    void playTurn(async () => {
+      // The driver may have pressed the button while this waited for the radio.
+      if (pttHeld) return { inputTranscript: "", transcript: "", interrupted: true, toolRounds: 0 };
+      return liveSession.announce(turnId, eventPrompt(event, includeNames));
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        announcing = false;
+      });
+  };
+
+  const beeps = createPttBeeps(options.outputFormat);
+  const playBeep = (clip: AudioClip): void => {
+    void options.arbiter
+      .runWhenIdle(() => options.output.play(clip, new AbortController().signal))
+      .catch((error: unknown) => {
+        console.error(`[engineer] beep failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
+  };
+
   let startPromise: Promise<void> | undefined;
   let pendingChunks: Buffer[] = [];
   const ptt = new PttController({
@@ -236,66 +335,10 @@ export function startLiveEngineerBridge(
     onActivityEnd: async () => {
       const turnStart = startPromise;
       startPromise = undefined;
-      await options.arbiter.runEngineerTurn(
-        async () => {
-          const controller = new AbortController();
-          const queue = createPushableQueue<AudioClip>();
-          const processor = createStreamingRadioProcessor({
-            inputSampleRateHz: DEFAULT_INPUT_SAMPLE_RATE_HZ,
-            outputFormat: options.outputFormat,
-            filterPreset: "medium",
-            beepPreset: options.beepPreset,
-            intensity: options.intensity,
-          });
-          activeAbort = controller;
-          activeQueue = queue;
-          activeProcessor = processor;
-          openedTransmission = false;
-          const playback = options.output
-            .playStream(queue, controller.signal)
-            .catch((error: unknown) => {
-              if (!controller.signal.aborted) {
-                console.error(
-                  `[engineer] playback error: ${error instanceof Error ? error.message : String(error)}`,
-                );
-              }
-            });
-          try {
-            await turnStart;
-            const result = await liveSession.endActivity();
-            if (openedTransmission && !result.interrupted) {
-              const closeClip = processor.getClosingClip();
-              if (closeClip.samples.length > 0) {
-                queue.push(closeClip);
-              }
-            }
-            queue.close();
-            await playback;
-            if (result.inputTranscript.length > 0) {
-              console.log(`You: ${result.inputTranscript}`);
-            }
-            if (result.transcript.length > 0) {
-              console.log(`Engineer: ${result.transcript}`);
-            } else if (!result.interrupted && result.inputTranscript.length === 0) {
-              console.log("Say again.");
-            }
-          } catch (error: unknown) {
-            stopActivePlayback();
-            await playback.catch(() => undefined);
-            if (error instanceof LiveEngineerTimeoutError || error instanceof LiveEngineerError) {
-              reportRadioProblemOnce(error.message);
-              return;
-            }
-            reportRadioProblemOnce(error instanceof Error ? error.message : String(error));
-          } finally {
-            stopActivePlayback();
-          }
-        },
-        () => {
-          liveSession.interruptActiveTurn();
-          stopActivePlayback();
-        },
-      );
+      await playTurn(async () => {
+        await turnStart;
+        return liveSession.endActivity();
+      });
     },
     onShortPress: () => {
       console.error("[engineer] ignored press (< 250 ms)");
@@ -328,9 +371,14 @@ export function startLiveEngineerBridge(
             ? "[engineer] recording... (release button to send)"
             : "[engineer] recording... (press Space/Enter again to send)",
         );
+        pttHeld = true;
         ptt.press();
+        playBeep(beeps.press);
       });
       input.onRelease(() => {
+        pttHeld = false;
+        // Queued before the release so it plays ahead of the answer.
+        playBeep(beeps.release);
         ptt.release();
       });
       console.error(
@@ -344,6 +392,13 @@ export function startLiveEngineerBridge(
   console.error(`[engineer] mic=${inputDeviceName} (${inputSampleRateHz}Hz -> 16000Hz)`);
 
   return {
+    update(frame: Frame, state: EngineState): void {
+      if (!proactive || closed) return;
+      const now = performance.now();
+      radio.add(detector.update(frame, state), now);
+      const event = radio.next(frame, now, pttHeld || announcing || liveSession.isBusy);
+      if (event !== undefined) announce(event);
+    },
     close(): void {
       closed = true;
       pttInput?.close();

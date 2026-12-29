@@ -46,7 +46,7 @@ describe("race snapshot tool", () => {
   it("is the only live tool and reads the latest state on each call", () => {
     const source: { state?: EngineState } = {};
     const tools = createLiveRaceTools(() => source.state && { state: source.state, dataAgeMs: 5 });
-    expect(tools.map((tool) => tool.name)).toEqual(["get_race_snapshot", "get_field"]);
+    expect(tools.map((tool) => tool.name)).toEqual(["get_race_snapshot", "get_field", "get_track_info"]);
     expect(tools[0]!.execute({})).toMatchObject({ status: "unknown" });
     source.state = state({ lapsOfFuel: ok(12.34) });
     expect(tools[0]!.execute({})).toMatchObject({ lapsOfFuel: { value: 12.3 } });
