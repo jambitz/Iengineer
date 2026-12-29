@@ -3,7 +3,7 @@ import type {
   LlmProvider,
   ProviderToolResult,
 } from "./provider";
-import { ENGINEER_SYSTEM_INSTRUCTION } from "./prompt";
+import { getEngineerSystemInstruction } from "./prompt";
 
 export class AgentTimeoutError extends Error {
   constructor(timeoutMs: number) {
@@ -38,7 +38,7 @@ export async function runQuestion(options: RunQuestionOptions): Promise<string> 
 
   const toolMap = new Map(options.tools.map((tool) => [tool.name, tool]));
   const conversation = options.provider.createConversation(
-    ENGINEER_SYSTEM_INSTRUCTION,
+    getEngineerSystemInstruction(),
     options.question,
     options.tools,
   );

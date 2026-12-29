@@ -8,7 +8,7 @@ import {
   type LiveSendToolResponseParameters,
   type LiveServerMessage,
 } from "@google/genai";
-import { ENGINEER_SYSTEM_INSTRUCTION } from "./prompt";
+import { getEngineerSystemInstruction } from "./prompt";
 import type { RaceTool } from "./tools";
 
 export class LiveEngineerError extends Error {
@@ -249,7 +249,7 @@ export async function runLiveQuestion(
       config: {
         responseModalities: [Modality.AUDIO],
         outputAudioTranscription: {},
-        systemInstruction: options.systemInstruction ?? ENGINEER_SYSTEM_INSTRUCTION,
+        systemInstruction: options.systemInstruction ?? getEngineerSystemInstruction(),
         speechConfig: {
           voiceConfig: { prebuiltVoiceConfig: { voiceName: options.voiceName } },
         },
@@ -470,7 +470,7 @@ export class LiveEngineerSession {
         realtimeInputConfig: {
           automaticActivityDetection: { disabled: true },
         },
-        systemInstruction: this.options.systemInstruction ?? ENGINEER_SYSTEM_INSTRUCTION,
+        systemInstruction: this.options.systemInstruction ?? getEngineerSystemInstruction(),
         speechConfig: {
           voiceConfig: { prebuiltVoiceConfig: { voiceName: this.options.voiceName } },
         },
