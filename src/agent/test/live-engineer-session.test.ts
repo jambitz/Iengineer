@@ -187,4 +187,50 @@ describe("LiveEngineerSession", () => {
     await expect(session.endActivity()).rejects.toThrow(LiveEngineerTimeoutError);
     session.close();
   });
+
+  it("does not cut a long answer, but still times out on silence", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = createFakePersistentConnect();
+      const session = new LiveEngineerSession({
+        connect: fake.connect,
+        model: "m",
+        voiceName: "Kore",
+        tools: [],
+        timeoutMs: 1000,
+      });
+      await session.connect();
+      const speak = (samples: number) =>
+        fake.sessions[0]!.params.callbacks.onmessage({
+          serverContent: {
+            modelTurn: {
+              parts: [
+                { inlineData: { data: pcmBase64(new Array<number>(samples).fill(1)), mimeType: "audio/pcm;rate=1000" } },
+              ],
+            },
+          },
+        } as LiveServerMessage);
+
+      await session.startActivity("long");
+      const long = session.endActivity();
+      // 5 s of audio delivered at once: turnComplete only arrives after it has played.
+      speak(5000);
+      await vi.advanceTimersByTimeAsync(5500);
+      speak(100);
+      await vi.advanceTimersByTimeAsync(900);
+      fake.sessions[0]!.params.callbacks.onmessage({
+        serverContent: { turnComplete: true },
+      } as LiveServerMessage);
+      expect((await long).interrupted).toBe(false);
+
+      await session.startActivity("silent");
+      const silent = expect(session.endActivity()).rejects.toThrow(LiveEngineerTimeoutError);
+      speak(100);
+      await vi.advanceTimersByTimeAsync(1200);
+      await silent;
+      session.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

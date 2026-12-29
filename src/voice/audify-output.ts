@@ -227,8 +227,8 @@ export class AudifyAudioOutput implements AudioOutput {
       const frameSamples = this.chunkSamples * this.channelCount;
       let pending = new Float32Array(0);
       let firstWrite = true;
-      let totalFramesWritten = 0;
-      const startTimeMs = performance.now();
+      // Chunks arrive over time, so track when the queued audio will run out.
+      let playbackEndsAtMs = 0;
 
       const writeFrame = (samples: Float32Array): void => {
         signal.throwIfAborted();
@@ -239,7 +239,9 @@ export class AudifyAudioOutput implements AudioOutput {
           firstWrite = false;
         }
         this.audio.write(this.encodePcm16(samples));
-        totalFramesWritten += this.chunkSamples;
+        playbackEndsAtMs =
+          Math.max(playbackEndsAtMs, performance.now()) +
+          (this.chunkSamples / this.sampleRateHz) * 1000;
       };
 
       for await (const clip of chunks) {
@@ -276,8 +278,7 @@ export class AudifyAudioOutput implements AudioOutput {
       signal.throwIfAborted();
       this.throwStreamError();
       this.throwIfStreamStopped();
-      const totalDurationMs = (totalFramesWritten / this.sampleRateHz) * 1000;
-      const remainingMs = totalDurationMs - (performance.now() - startTimeMs);
+      const remainingMs = playbackEndsAtMs - performance.now();
       if (remainingMs > 0) {
         await this.wait(remainingMs, signal);
       }

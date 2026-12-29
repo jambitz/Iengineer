@@ -411,6 +411,8 @@ interface ActiveLiveTurn {
   firstAudioRecorded: boolean;
   cancelledToolIds: Set<string>;
   timer: NodeJS.Timeout | undefined;
+  /** When the audio received so far will have finished playing. */
+  audioEndsAtMs: number;
   settled: boolean;
   resolve: (result: LiveEngineerTurnResult) => void;
   reject: (error: Error) => void;
@@ -517,6 +519,7 @@ export class LiveEngineerSession {
       firstAudioRecorded: false,
       cancelledToolIds: new Set(),
       timer: undefined,
+      audioEndsAtMs: 0,
       settled: false,
       resolve: () => undefined,
       reject: () => undefined,
@@ -558,14 +561,24 @@ export class LiveEngineerSession {
     return new Promise<LiveEngineerTurnResult>((resolve, reject) => {
       turn.resolve = resolve;
       turn.reject = reject;
-      turn.timer = setTimeout(() => {
-        this.failActiveTurn(
-          new LiveEngineerTimeoutError(`Live engineer timed out after ${this.timeoutMs} ms`),
-        );
-      }, this.timeoutMs);
+      this.armSilenceTimeout(turn);
       session.sendRealtimeInput({ activityEnd: {} });
       this.emitTiming(turn.turnId, "activity-end-sent");
     });
+  }
+
+  /**
+   * The timeout limits silence, not answer length: every server message restarts
+   * it, and audio still to be heard is added because `turnComplete` waits for it.
+   */
+  private armSilenceTimeout(turn: ActiveLiveTurn): void {
+    clearTimeout(turn.timer);
+    const unheardMs = Math.max(0, turn.audioEndsAtMs - this.now());
+    turn.timer = setTimeout(() => {
+      this.failActiveTurn(
+        new LiveEngineerTimeoutError(`Live engineer timed out after ${this.timeoutMs} ms`),
+      );
+    }, this.timeoutMs + unheardMs);
   }
 
   interruptActiveTurn(): void {
@@ -659,6 +672,9 @@ export class LiveEngineerSession {
         const chunk = decodePcmChunk(data, part.inlineData?.mimeType);
         if (chunk.samples.length === 0) continue;
         turn.awaitingPostToolResponse = false;
+        turn.audioEndsAtMs =
+          Math.max(turn.audioEndsAtMs, this.now()) +
+          (chunk.samples.length / chunk.sampleRateHz) * 1000;
         if (!turn.firstAudioRecorded) {
           turn.firstAudioRecorded = true;
           this.emitTiming(turn.turnId, "first-audio-chunk");
@@ -679,6 +695,8 @@ export class LiveEngineerSession {
       }
       turn.transcript += content.outputTranscription.text;
     }
+    // Only after `endActivity`, which is what starts the timeout.
+    if (turn.timer !== undefined && content?.turnComplete !== true) this.armSilenceTimeout(turn);
     if (content?.turnComplete === true && !turn.awaitingPostToolResponse) {
       turn.settled = true;
       clearTimeout(turn.timer);
