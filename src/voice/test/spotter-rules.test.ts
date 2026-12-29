@@ -414,12 +414,6 @@ describe("SpotterRules", () => {
       "point",
       "number-3",
       "laps",
-      "fuel",
-      "about",
-      "number-5",
-      "point",
-      "number-5",
-      "laps",
     ]);
     expect(events[1]?.sessionTimeSeconds).toBe(0.5);
     expect(formatSpotterCall(events[1]!)).toContain("input=EngineState event=lap-update");

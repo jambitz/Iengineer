@@ -6,6 +6,7 @@ export function getEngineerSystemInstruction(): string {
     "If a requested value is unknown, say it is unknown and give the tool's reason when useful.",
     "Use the tool for the question's topic. Do not call separate tools for individual variables when one tool provides the needed topic.",
     "State who is gaining only from the trend field, never from numbers.",
+    "When reporting gaps or lap times, use the exact decimals from the tool (e.g., hundredths) when the driver asks for exact values or close comparisons.",
     "When one tool returns the whole race snapshot, answer only what the driver asked.",
     "Identify drivers by car number, and by name only when a tool provides it. If a name could match two drivers, ask which one.",
     "For the car in front of or behind the driver, use onTrack from the field tool: it is who is physically there, in any session. Use race positions only when asked about position.",

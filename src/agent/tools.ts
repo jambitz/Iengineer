@@ -8,8 +8,10 @@ import {
   getPaceResultSchema,
   getRaceSnapshotResultSchema,
   getRaceStatusResultSchema,
+  getTrackInfoResultSchema,
   type EngineMetricResult,
 } from "../contracts/agent";
+import type { TrackInfo } from "../contracts/telemetry-source";
 import { z } from "zod";
 
 export const emptyToolInputSchema = z.object({}).strict();
@@ -236,6 +238,8 @@ function roundedCatch(value: unknown): unknown {
 export interface ToolOptions {
   /** Driver names leave the machine only when this is on. */
   includeDriverNames?: boolean;
+  /** Optional track metadata from `SessionInfo.trackInfo`. */
+  trackInfo?: TrackInfo;
 }
 
 /** `92.44` -> `1:32.4`, `58.21` -> `58.2`. */
@@ -302,7 +306,7 @@ function fieldResult(state: EngineState, dataAgeMs: number, includeNames: boolea
 export function createSnapshotTools(
   state: EngineState,
   snapshotAgeMs: number,
-  { includeDriverNames = false }: ToolOptions = {},
+  { includeDriverNames = false, trackInfo }: ToolOptions = {},
 ): RaceTool[] {
   const age = snapshotAgeMs;
   const status = createRaceTools(state, age)
@@ -347,12 +351,32 @@ export function createSnapshotTools(
       getFieldResultSchema,
       () => fieldResult(state, age, includeDriverNames),
     ),
+    createTool(
+      "get_track_info",
+      "Get track metadata from iRacing: name, configuration, length, location, number of turns, pit speed limit, type, and direction.",
+      getTrackInfoResultSchema,
+      () => {
+        if (trackInfo === undefined) {
+          return {
+            status: "unknown",
+            reason: "track info is not available in this session",
+            dataAgeMs: age,
+          };
+        }
+        return {
+          status: "ok",
+          ...trackInfo,
+          dataAgeMs: age,
+        };
+      },
+    ),
   ];
 }
 
 export interface LiveRaceSnapshot {
   state: EngineState;
   dataAgeMs: number;
+  trackInfo?: TrackInfo;
 }
 
 const UNKNOWN_TELEMETRY_RESPONSE = {
@@ -370,7 +394,11 @@ export function createLiveRaceTools(
       emptyToolInputSchema.parse(input);
       const snapshot = getSnapshot();
       if (snapshot === undefined) return UNKNOWN_TELEMETRY_RESPONSE;
-      return createSnapshotTools(snapshot.state, snapshot.dataAgeMs, options)
+      const mergedOptions: ToolOptions = {
+        ...options,
+        ...(snapshot.trackInfo === undefined ? {} : { trackInfo: snapshot.trackInfo }),
+      };
+      return createSnapshotTools(snapshot.state, snapshot.dataAgeMs, mergedOptions)
         .find((tool) => tool.name === template.name)!
         .execute(input);
     },

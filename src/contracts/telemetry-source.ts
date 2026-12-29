@@ -24,6 +24,18 @@ export const sessionEntrySchema = z.object({
   sessionTime: z.string().nullable(),
 });
 
+export const trackInfoSchema = z.object({
+  displayName: z.string().nullable(),
+  configName: z.string().nullable(),
+  length: z.string().nullable(),
+  city: z.string().nullable(),
+  country: z.string().nullable(),
+  numTurns: z.number().int().nullable(),
+  pitSpeedLimit: z.string().nullable(),
+  trackType: z.string().nullable(),
+  direction: z.string().nullable(),
+});
+
 export const sessionInfoSchema = z.object({
   raw: z.string(),
   /** `DriverInfo.DriverCarIdx`, the player's own car index. */
@@ -32,7 +44,11 @@ export const sessionInfoSchema = z.object({
   sessions: z.array(sessionEntrySchema).optional(),
   /** Every driver with a name and class; absent in pre-Spec-002 recordings. */
   drivers: z.array(sessionDriverSchema).optional(),
+  /** Track metadata from `WeekendInfo`; absent in older recordings. */
+  trackInfo: trackInfoSchema.optional(),
 });
+
+export type TrackInfo = z.infer<typeof trackInfoSchema>;
 
 export type SessionDriver = z.infer<typeof sessionDriverSchema>;
 export type SessionEntry = z.infer<typeof sessionEntrySchema>;

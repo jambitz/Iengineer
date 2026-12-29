@@ -266,14 +266,10 @@ function lapMetricPhraseIds(
   addCatch("ahead", state.lapsToCatch);
   addCatch("behind", state.lapsToCatchBehind);
 
-  if (state.lapsOfFuel.status === "ok") {
+  if (fuelLowActivated && state.lapsOfFuel.status === "ok") {
     const numberPhrase: string[] = [];
     if (appendNumberPhrase(numberPhrase, state.lapsOfFuel.value)) {
-      if (fuelLowActivated) {
-        phraseIds.push("fuel-low", "about", ...numberPhrase, "laps");
-      } else if (isFuelLow(state) !== true) {
-        phraseIds.push("fuel", "about", ...numberPhrase, "laps");
-      }
+      phraseIds.push("fuel-low", "about", ...numberPhrase, "laps");
     }
   }
   return phraseIds;

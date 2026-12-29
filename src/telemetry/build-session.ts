@@ -3,8 +3,9 @@ import type {
   DriverInfo,
   SessionInfo as IrsdkSessionInfo,
   SessionList,
+  WeekendInfo,
 } from "@irsdk-node/types";
-import type { SessionDriver, SessionEntry, SessionInfo } from "../contracts";
+import type { SessionDriver, SessionEntry, SessionInfo, TrackInfo } from "../contracts";
 
 type IrsdkDriver = Pick<
   Driver,
@@ -23,6 +24,20 @@ type IrsdkSession = Pick<
  * `@irsdk-node/types` -> `dist/types/{session-yaml,session-info,driver-info}.d.ts`.
  */
 export interface IrsdkSessionData {
+  WeekendInfo?: Partial<
+    Pick<
+      WeekendInfo,
+      | "TrackDisplayName"
+      | "TrackConfigName"
+      | "TrackLength"
+      | "TrackCity"
+      | "TrackCountry"
+      | "TrackNumTurns"
+      | "TrackPitSpeedLimit"
+      | "TrackType"
+      | "TrackDirection"
+    >
+  >;
   DriverInfo?: Partial<Pick<DriverInfo, "DriverCarIdx">> & {
     readonly Drivers?: readonly IrsdkDriver[];
   };
@@ -77,10 +92,27 @@ export function buildSession(sessionData: unknown): SessionInfo {
     });
   }
 
+  const weekend = data.WeekendInfo;
+  const trackInfo: TrackInfo | undefined =
+    weekend === undefined
+      ? undefined
+      : {
+          displayName: stringOrNull(weekend.TrackDisplayName),
+          configName: stringOrNull(weekend.TrackConfigName),
+          length: stringOrNull(weekend.TrackLength),
+          city: stringOrNull(weekend.TrackCity),
+          country: stringOrNull(weekend.TrackCountry),
+          numTurns: intOrNull(weekend.TrackNumTurns),
+          pitSpeedLimit: stringOrNull(weekend.TrackPitSpeedLimit),
+          trackType: stringOrNull(weekend.TrackType),
+          direction: stringOrNull(weekend.TrackDirection),
+        };
+
   return {
     raw: JSON.stringify(sessionData ?? null),
     driverCarIdx: intOrNull(data.DriverInfo?.DriverCarIdx),
     sessions,
     drivers,
+    ...(trackInfo === undefined ? {} : { trackInfo }),
   };
 }

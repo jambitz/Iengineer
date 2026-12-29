@@ -112,4 +112,25 @@ export const getFieldResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("unknown"), session: z.string(), dataAgeMs: z.number(), reason: z.string() }),
 ]);
 
+export const getTrackInfoResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("ok"),
+    displayName: z.string().nullable(),
+    configName: z.string().nullable(),
+    length: z.string().nullable(),
+    city: z.string().nullable(),
+    country: z.string().nullable(),
+    numTurns: z.number().int().nullable(),
+    pitSpeedLimit: z.string().nullable(),
+    trackType: z.string().nullable(),
+    direction: z.string().nullable(),
+    dataAgeMs: z.number().int().nonnegative(),
+  }),
+  z.object({
+    status: z.literal("unknown"),
+    reason: z.string(),
+    dataAgeMs: z.number().int().nonnegative(),
+  }),
+]);
+
 export type EngineMetricResult = z.infer<typeof engineMetricResultSchema>;

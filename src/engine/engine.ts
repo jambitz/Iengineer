@@ -317,6 +317,7 @@ export function createEngine(config: EngineConfig = {}): Engine {
 
   let carStates = new Map<number, CarState>();
   let sessionNum: number | undefined;
+  let lastSessionTimeSeconds: number | undefined;
   let currentSession: SessionInfo | undefined;
   let driverNames = new Map<number, string>();
   let driverCarNumbers = new Map<number, string | null>();
@@ -525,10 +526,13 @@ export function createEngine(config: EngineConfig = {}): Engine {
       }
 
       const frameSessionNum = frame.sessionNum ?? undefined;
-      if (frameSessionNum !== undefined && frameSessionNum !== sessionNum) {
+      const sessionRestarted =
+        lastSessionTimeSeconds !== undefined && frame.sessionTimeSeconds < lastSessionTimeSeconds;
+      if ((frameSessionNum !== undefined && frameSessionNum !== sessionNum) || sessionRestarted) {
         resetState();
-        sessionNum = frameSessionNum;
+        sessionNum = frameSessionNum ?? sessionNum;
       }
+      lastSessionTimeSeconds = frame.sessionTimeSeconds;
       if (currentSession !== undefined) {
         absorbSession(currentSession);
       }

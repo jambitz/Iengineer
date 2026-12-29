@@ -125,6 +125,7 @@ async function main(): Promise<void> {
             : {
                 state: latestEngineState,
                 dataAgeMs: Math.max(0, Math.round(performance.now() - latestFrameAtMs)),
+                ...(sessionInfo?.trackInfo === undefined ? {} : { trackInfo: sessionInfo.trackInfo }),
               },
       });
     }
