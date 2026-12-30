@@ -366,6 +366,7 @@ export function startLiveEngineerBridge(
       }
       pttInput = input;
       input.onPress(() => {
+        if (pttHeld) return;
         console.error(
           mode === "wheel"
             ? "[engineer] recording... (release button to send)"
@@ -376,6 +377,7 @@ export function startLiveEngineerBridge(
         playBeep(beeps.press);
       });
       input.onRelease(() => {
+        if (!pttHeld) return;
         pttHeld = false;
         // Queued before the release so it plays ahead of the answer.
         playBeep(beeps.release);

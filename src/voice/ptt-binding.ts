@@ -186,21 +186,25 @@ export function createHidPttInput(binding: PttBinding, port: HidPort): PttInput 
   const releaseHandlers = new Set<() => void>();
   let held = false;
   let closed = false;
+  const heldByDevice = infos.map(() => false);
 
-  const setHeld = (next: boolean): void => {
+  const updateHeld = (): void => {
+    const next = heldByDevice.some(Boolean);
     if (closed || next === held) return;
     held = next;
     for (const handler of next ? pressHandlers : releaseHandlers) handler();
   };
-  const devices = infos.map((info) => {
+  const devices = infos.map((info, index) => {
     const device = port.open(info);
     device.on("data", (report) => {
       if (report[0] !== binding.reportId || report.length <= binding.byteIndex) return;
-      setHeld((report[binding.byteIndex]! & binding.bitMask) !== 0);
+      heldByDevice[index] = (report[binding.byteIndex]! & binding.bitMask) !== 0;
+      updateHeld();
     });
     device.on("error", (error) => {
       console.error(`[ptt] wheel read failed: ${error.message}`);
-      setHeld(false);
+      heldByDevice[index] = false;
+      updateHeld();
     });
     return device;
   });
